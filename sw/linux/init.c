@@ -11,6 +11,9 @@
 // typed, moved or pressed. Then the random number generator: whether
 // hw_random picked it, whether the kernel's own generator is seeded, and
 // 1 MiB from /dev/hwrng, timed.
+// Then starting again: the first boot leaves a note on the card with the
+// time and reboots; the boot after it finds the note, says how long the
+// reboot took, does the 30 s of input, and powers off.
 // Then it copies the kernel's log into the bring-up log (0x1000_0000,
 // rtl/skinkmax_io.sv) through /dev/mem: the log has OpenSBI's console up to
 // the point Linux's framebuffer console takes over, and this is the rest.
@@ -27,6 +30,7 @@
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/random.h>
+#include <sys/reboot.h>
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
@@ -329,6 +333,52 @@ static void test_rng(void)
 	    t ? (unsigned long)(total * 1000 / (long)t) : 0);
 }
 
+// ---- Starting again ----
+
+#define REBOOT_NOTE "/var/reboot-note"
+
+// The boot after a reboot finds the note left by the one before: 1 if so
+static int read_reboot_note(void)
+{
+	char text[32] = {0};
+	int fd = open(REBOOT_NOTE, O_RDONLY);
+	if (fd < 0) return 0;
+	ssize_t n = read(fd, text, sizeof text - 1);
+	close(fd);
+	unlink(REBOOT_NOTE);
+	struct timespec now;
+	clock_gettime(CLOCK_REALTIME, &now);
+	unsigned long then = n > 0 ? strtoul(text, NULL, 10) : 0;
+	say("Reboot: back, %lu s from the request to here (the clock's seconds)\n",
+	    (unsigned long)now.tv_sec - then);
+	return 1;
+}
+
+// Leaves the note, puts the root filesystem away and reboots
+static void reboot_now(void)
+{
+	char text[32];
+	struct timespec now;
+	clock_gettime(CLOCK_REALTIME, &now);
+	int len = snprintf(text, sizeof text, "%lu\n", (unsigned long)now.tv_sec);
+	int fd = open(REBOOT_NOTE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd < 0 || write(fd, text, (size_t)len) != len || fsync(fd) != 0) {
+		say("Reboot: can't leave the note\n");
+		return;
+	}
+	close(fd);
+	fd = open("/var", O_RDONLY);
+	if (fd >= 0) {
+		fsync(fd);
+		close(fd);
+	}
+	if (mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY, NULL) != 0)
+		say("Reboot: the root wouldn't go read-only\n");
+	say("Reboot: rebooting\n");
+	reboot(LINUX_REBOOT_CMD_RESTART);
+	say("Reboot: reboot() came back\n");
+}
+
 // The input devices, from /proc/bus/input/devices: each one's name
 static void show_input(void)
 {
@@ -507,6 +557,7 @@ int main(void)
 	crc_init();
 	mount("proc", "/proc", "proc", 0, NULL);
 	mount("sysfs", "/sys", "sysfs", 0, NULL);
+	int rebooted = read_reboot_note();
 	show_root();
 	count_boots();
 	test_read();
@@ -522,8 +573,14 @@ int main(void)
 	log_str("---- end of the kernel's log ----\n");
 	printf("Kernel log copied to the bring-up log.\n");
 
+	if (!rebooted) reboot_now();
+
 	watch_input();
-	printf("Bring-up step 5 done.\n");
+	printf("Bring-up done; powering off.\n");
 	log_str("\nDone.\n");
+	if (mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY, NULL) != 0)
+		printf("The root wouldn't go read-only\n");
+	reboot(LINUX_REBOOT_CMD_POWER_OFF);
+	printf("reboot(POWER_OFF) came back\n");
 	for (;;) sleep(3600);
 }
