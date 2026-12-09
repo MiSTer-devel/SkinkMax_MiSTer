@@ -1,0 +1,36 @@
+#!/bin/sh
+# /bin/rc.shutdown reboot or poweroff, which sinit runs as it's sent SIGINT,
+# by Ctrl-Alt-Del or reboot, or SIGUSR1, by poweroff (its config.h,
+# rcrebootcmd and rcpoweroffcmd), as morpheus has its own
+# (git.2f30.org/fs, bin/rc.shutdown).
+
+umask 022
+export PATH=/usr/sbin:/usr/bin
+
+case $1 in
+reboot | poweroff) ;;
+*)
+	echo "rc.shutdown: reboot or poweroff, not '$1'" >&2
+	exit 1
+	;;
+esac
+
+echo Shutting down
+
+# The seed for the next boot (rc.init).
+dd if=/dev/urandom of=/var/lib/random-seed count=1 bs=512 2>/dev/null
+
+# Every process but init and this one asked to end, then made to.
+killall5 -s TERM
+sleep 3
+killall5 -s KILL
+
+# Every filesystem unmounted but /proc, and the root, which is in use
+# (EBUSY), so it's made read-only, its journal written and closed.
+umount -a 2>/dev/null
+mount -o remount,ro /
+
+case $1 in
+reboot) halt -r ;;
+poweroff) halt -p ;;
+esac

@@ -1,0 +1,5 @@
+# /etc/profile, which sh reads as a login shell starts (dash(1)).
+export PATH=/usr/sbin:/usr/bin
+# The prompt: the system's name, taken now, and the directory, each time
+export PS1="$(hostname):\$PWD# "
+umask 022

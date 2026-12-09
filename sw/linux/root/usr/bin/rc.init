@@ -1,0 +1,49 @@
+#!/bin/sh
+# /bin/rc.init, which sinit, /sbin/init, runs as the system starts (its
+# config.h, rcinitcmd), as morpheus, the system sinit was written for, has
+# its own (git.2f30.org/fs, bin/rc.init).
+
+umask 022
+export HOME=/root PATH=/usr/sbin:/usr/bin TERM=linux USER=root
+
+# Ctrl-Alt-Del: SIGINT sent to init, which runs rc.shutdown reboot, in
+# place of the machine restarted at once (ctrlaltdel(8)).
+ctrlaltdel -s
+
+# /proc, from which mount -a reads what's mounted already, then the rest
+# of /etc/fstab. The kernel mounts the root and /dev.
+mount /proc
+mount -a
+
+# The system's name, from /etc/hostname: its first line that isn't a
+# comment (hostname(5)).
+if [ -r /etc/hostname ]; then
+	name=$(grep -v '^#' /etc/hostname | head -n 1)
+	[ -n "$name" ] && hostname "$name"
+fi
+
+# The random seed rc.shutdown saved, mixed into the kernel's pool, and a
+# new one saved at once, for a boot after a crash, as random(4) has it
+# ("Carry a random seed from start-up to start-up").
+seed=/var/lib/random-seed
+mkdir -p /var/lib
+if [ -f $seed ]; then
+	cat $seed >/dev/urandom
+else
+	touch $seed
+fi
+chmod 600 $seed
+dd if=/dev/urandom of=$seed count=1 bs=512 2>/dev/null
+
+# Who's logged in, which login and getty keep: empty at each start
+# (utmp(5))
+mkdir -p /var/run
+: >/var/run/utmp
+
+# The kernel's log and the DDR3 port's counters into the bring-up log
+bootlog
+
+# A login prompt on the console, run again each time the session ends
+# (ubase's respawn). getty makes /dev/tty1 the controlling terminal of a
+# session of its own, and runs login.
+exec respawn getty /dev/tty1 linux

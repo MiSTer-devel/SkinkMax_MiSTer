@@ -10,7 +10,8 @@
 #                   out as on the card (/usr/include, /usr/lib, the dynamic
 #                   linker at /lib/ld-musl-riscv64.so.1) with the kernel's
 #                   headers; build/clang-rt, compiler-rt's builtins where
-#                   Clang looks for them. $(UCC) compiles against both.
+#                   Clang looks for them. $(UCC) compiles against both, with
+#                   $(ULDFLAGS) to link.
 #
 # The pieces:
 #   OpenSBI v1.9 with our platform (../opensbi/skinkmax), which starts the
@@ -21,22 +22,29 @@
 #     the sound (skinkmax_sound.c) and the random number generator
 #     (skinkmax_rng.c); the kernel's own for the clock and
 #     the keyboard
-#   The root filesystem: /sbin/init (init.c, built against the kernel's
-#     nolibc: the DDR3 port's counters, the kernel's log to the bring-up
-#     log, and off), and musl's /usr/lib/libc.so with the dynamic linker's
-#     name for it
+#   The root filesystem: the userland, on musl's /usr/lib/libc.so with the
+#     dynamic linker's name for it, everything in /usr, with /bin, /sbin and
+#     /lib links to /usr's, as Debian's and Fedora's are. suckless's sinit is
+#     /sbin/init, which runs /bin/rc.init; dash is /bin/sh; suckless's ubase
+#     and sbase have the commands, sbase's where both have one (dd, mknod),
+#     and their manual pages. getty and login (ubase's) on the console. Our
+#     files are in root/: rc.init and rc.shutdown, and /etc. /sbin/bootlog
+#     (bootlog.c), which rc.init runs, puts the kernel's log and the DDR3
+#     port's counters in the bring-up log.
 #   musl, from the checkout in $(MUSL) (~/musl by default), built out of its
 #     tree; its compiler runtime is LLVM's compiler-rt builtins (no libgcc),
 #     built from the release matching Debian 12's clang-19
 #
 # Downloads are pinned: the kernel by its SHA-256 from kernel.org's
-# sha256sums.asc, OpenSBI by its commit, compiler-rt and LLVM's CMake modules
+# sha256sums.asc, OpenSBI, sinit, sbase, ubase and dash by their commits
+# (dash's, its v0.5.13.6 release), compiler-rt and LLVM's CMake modules
 # by the SHA-256 of the release files whose signatures (LLVM's release-keys.asc,
 # Tobias Hieta's key) checked good. Everything builds with Clang and
 # LLVM's tools, version 15 or later (LLVM_SUFFIX picks one, -19 by default as
 # Debian 12 names them): riscv64-unknown-elf's linker can't link the kernel's
 # vDSO or OpenSBI, which are position-independent. Also needs dtc and the
-# usual kernel build tools (flex, bison, bc, cpio), and CMake for compiler-rt.
+# usual kernel build tools (flex, bison, bc, cpio), CMake for compiler-rt,
+# and autoconf and automake for dash.
 
 LLVM_SUFFIX ?= -19
 JOBS  ?= $(shell nproc)
@@ -55,13 +63,20 @@ SHA_cmake       := 11c5a28f90053b0c43d0dec3d0ad579347fc277199c005206b963c19aae51
 
 MUSL ?= $(HOME)/musl
 
+SINIT_URL    := https://git.suckless.org/sinit
+SINIT_COMMIT := 28c44b6b94a870f2942c37f9cfbae8b770595712
+SBASE_URL    := https://git.suckless.org/sbase
+SBASE_COMMIT := c546c3a5724c81cee9a11d816a38ccdf17472129
+UBASE_URL    := https://git.suckless.org/ubase
+UBASE_COMMIT := e8249b49ca3e02032dece5e0cdac3d236667a6d9
+DASH_URL     := https://git.kernel.org/pub/scm/utils/dash/dash.git
+DASH_COMMIT  := 0a896bfccbefdd5e79ae8ef6061f7e17e20c03f4
+
 B   := $(abspath build)
 K   := $(B)/linux-$(KVER)
 KO  := $(B)/kernel
 OS  := $(B)/opensbi
 OSO := $(B)/opensbi-build
-# nolibc and the kernel's headers, for /init
-SYS := $(B)/sysroot
 KMAKE := $(MAKE) -C $(K) O=$(KO) ARCH=riscv LLVM=$(LLVM_SUFFIX)
 # compiler-rt's sources, its build, and the resource directory Clang gets
 LL  := $(B)/llvm-$(LLVM_VER)
@@ -75,9 +90,10 @@ TRIPLE := riscv64-unknown-linux-musl
 TARGET := --target=$(TRIPLE) -march=rv64imafdc_zicsr_zifencei -mabi=lp64d
 BUILTINS := $(RES)/lib/$(TRIPLE)/libclang_rt.builtins.a
 LIBC := $(MR)/usr/lib/libc.so
-# The compiler for programs on the card
-UCC := clang$(LLVM_SUFFIX) $(TARGET) --sysroot=$(MR) -resource-dir=$(RES) \
-	-rtlib=compiler-rt -unwindlib=none -fuse-ld=lld$(LLVM_SUFFIX)
+# The compiler for programs on the card, and what it links with
+UCC := clang$(LLVM_SUFFIX) $(TARGET) --sysroot=$(MR) -resource-dir=$(RES)
+ULDFLAGS := -rtlib=compiler-rt -unwindlib=none -fuse-ld=lld$(LLVM_SUFFIX)
+UMAKE := CC="$(UCC)" AR=llvm-ar$(LLVM_SUFFIX) RANLIB=llvm-ranlib$(LLVM_SUFFIX)
 
 all: $(B)/SKINKMAX.BIN
 
@@ -98,6 +114,20 @@ $(OS)/Makefile:
 	git clone -q $(OSBI_URL) $(OS)
 	git -C $(OS) checkout -q $(OSBI_COMMIT)
 
+# The userland's: $(1) the directory in build, $(2) where from, $(3) the
+# commit
+define clone
+$(B)/$(1)/.cloned:
+	rm -rf $(B)/$(1)
+	git clone -q $(2) $(B)/$(1)
+	git -C $(B)/$(1) checkout -q $(3)
+	touch $$@
+endef
+$(eval $(call clone,sinit,$(SINIT_URL),$(SINIT_COMMIT)))
+$(eval $(call clone,sbase,$(SBASE_URL),$(SBASE_COMMIT)))
+$(eval $(call clone,ubase,$(UBASE_URL),$(UBASE_COMMIT)))
+$(eval $(call clone,dash,$(DASH_URL),$(DASH_COMMIT)))
+
 # compiler-rt, and the CMake modules it shares with the rest of LLVM
 $(B)/%-$(LLVM_VER).src.tar.xz:
 	@mkdir -p $(B)
@@ -114,27 +144,62 @@ $(LL)/compiler-rt/CMakeLists.txt: $(B)/compiler-rt-$(LLVM_VER).src.tar.xz $(B)/c
 	mv $(LL)/cmake-$(LLVM_VER).src $(LL)/cmake
 	touch $@
 
-# ---- /init ----
+# ---- The userland ----
 
-# nolibc's own "headers_standalone" builds in the kernel's source tree, which
-# the build in $(KO) then refuses; the kernel's headers come from $(KO)
-$(SYS)/include/nolibc.h: $(KO)/.config
-	$(MAKE) -C $(K)/tools/include/nolibc ARCH=riscv headers OUTPUT=$(B)/ >/dev/null
-	$(KMAKE) headers_install INSTALL_HDR_PATH=$(SYS) >/dev/null
+# Each built in its own tree as its Makefile has it, stripped (-s), with -O2
+# where its own flags don't optimise. sinit as its config.mk has it,
+# static, so init needs nothing else on the card to start.
+$(B)/sinit/sinit: $(B)/sinit/.cloned $(LIBC)
+	$(MAKE) -C $(B)/sinit $(UMAKE) LDFLAGS="-s -static $(ULDFLAGS)" >/dev/null
 
-$(B)/init: init.c $(SYS)/include/nolibc.h
-	clang$(LLVM_SUFFIX) --target=riscv64-unknown-linux-gnu -march=rv64imafdc_zicsr_zifencei -mabi=lp64d \
-		-Os -Wall -static -nostdlib -nostdinc -fno-builtin -fuse-ld=lld$(LLVM_SUFFIX) -fno-stack-protector \
-		-fno-asynchronous-unwind-tables -I $(SYS)/include -include nolibc.h $< -o $@
+# sbase's scripts/make (its make, for OpenBSD's sake) is linked without
+# LDFLAGS, so the linker's flags go in CC
+$(B)/sbase/.built: $(B)/sbase/.cloned $(LIBC)
+	$(MAKE) -C $(B)/sbase -j$(JOBS) $(UMAKE) CC="$(UCC) $(ULDFLAGS) -Qunused-arguments" \
+		CFLAGS=-O2 LDFLAGS=-s PREFIX=/usr >/dev/null
+	touch $@
+
+$(B)/ubase/.built: $(B)/ubase/.cloned $(LIBC)
+	$(MAKE) -C $(B)/ubase -j$(JOBS) $(UMAKE) CFLAGS="-std=c99 -Wall -Wextra -O2" \
+		LDFLAGS="-s $(ULDFLAGS)" >/dev/null
+	touch $@
+
+# dash's configure is made by its autogen.sh; its generators (mksyntax and
+# the others) are built for this machine, by CC_FOR_BUILD
+$(B)/dash-build/src/dash: $(B)/dash/.cloned $(LIBC)
+	cd $(B)/dash && ./autogen.sh >/dev/null 2>&1
+	rm -rf $(B)/dash-build
+	mkdir -p $(B)/dash-build
+	cd $(B)/dash-build && $(B)/dash/configure --host=riscv64-linux-musl CC="$(UCC)" \
+		CFLAGS=-O2 LDFLAGS="-s $(ULDFLAGS)" CC_FOR_BUILD=cc >/dev/null
+	$(MAKE) -C $(B)/dash-build -j$(JOBS) >/dev/null
+
+$(B)/bootlog: bootlog.c $(LIBC)
+	$(UCC) -O2 -Wall $(ULDFLAGS) -s $< -o $@
+
+ROOT_FILES := $(shell find root -type f)
 
 # The root filesystem's contents. /dev is devtmpfs, mounted by the kernel.
-$(B)/root/sbin/init: $(B)/init $(LIBC)
+# ubase's commands go in before sbase's, so sbase's win where both have
+# one; their manual pages in /usr/share/man, for a reader to come. sbase
+# is built for /usr too, where bc looks for its library.
+$(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-build/src/dash \
+    $(B)/bootlog $(LIBC) $(ROOT_FILES)
 	rm -rf $(B)/root
-	mkdir -p $(B)/root/sbin $(B)/root/bin $(B)/root/lib $(B)/root/usr/lib $(B)/root/dev \
-		$(B)/root/proc $(B)/root/sys $(B)/root/tmp $(B)/root/var
-	cp $< $@
+	mkdir -p $(B)/root
+	cd $(B)/root && mkdir -p usr/bin usr/sbin usr/lib dev proc sys tmp var/lib root mnt && \
+		ln -s usr/bin bin && ln -s usr/sbin sbin && ln -s usr/lib lib
+	cp -R root/. $(B)/root/
+	$(MAKE) -C $(B)/ubase install DESTDIR=$(B)/root PREFIX=/usr >/dev/null
+	$(MAKE) -C $(B)/sbase install DESTDIR=$(B)/root PREFIX=/usr >/dev/null
+	cp $(B)/sinit/sinit $(B)/root/usr/sbin/init
+	cp $(B)/dash-build/src/dash $(B)/root/usr/bin/sh
+	cp $(B)/bootlog $(B)/root/usr/sbin/bootlog
 	cp $(LIBC) $(B)/root/usr/lib/
-	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(B)/root/lib/
+	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(B)/root/usr/lib/
+	chmod 600 $(B)/root/etc/shadow
+	chmod 700 $(B)/root/root
+	touch $@
 
 # ---- The kernel ----
 
@@ -234,14 +299,16 @@ $(B)/SKINKMAX.BIN: $(KO)/arch/riscv/boot/Image $(B)/skinkmax.dtb $(OS)/Makefile 
 	cp $(OSO)/platform/skinkmax/firmware/fw_payload.bin $@
 
 clean:
-	rm -rf $(KO) $(OSO) $(SYS) $(B)/init $(B)/root $(B)/skinkmax.dtb $(B)/SKINKMAX.BIN $(B)/card.img \
-		$(RTB) $(RES) $(MB) $(MR)
+	rm -rf $(KO) $(OSO) $(B)/root $(B)/root.stamp $(B)/skinkmax.dtb $(B)/SKINKMAX.BIN \
+		$(B)/card.img $(RTB) $(RES) $(MB) $(MR) $(B)/bootlog $(B)/dash-build
+	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
+	rm -f $(B)/sbase/.built $(B)/ubase/.built
 
 # ---- The card ----
 
 card: $(B)/card.img
 
-$(B)/card.img: $(B)/SKINKMAX.BIN $(B)/root/sbin/init ../../tools/mkcard.sh
+$(B)/card.img: $(B)/SKINKMAX.BIN $(B)/root.stamp ../../tools/mkcard.sh
 	../../tools/mkcard.sh $@ 256 $(B)/SKINKMAX.BIN 1024 $(B)/root
 
 .PHONY: all card clean musl

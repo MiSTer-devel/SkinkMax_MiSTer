@@ -1,18 +1,17 @@
-// Skink Max's /sbin/init on the card's root filesystem, for now: it reports
-// the DDR3 port's counters (rtl/skinkmax_memstat.sv) from power-up to here,
-// the measurement of what the caches' misses cost; copies the kernel's log
+// /sbin/bootlog, which rc.init runs as the system starts: it reports the DDR3
+// port's counters (rtl/skinkmax_memstat.sv) from power-up to here, the
+// measurement of what the caches' misses cost, and copies the kernel's log
 // into the bring-up log (0x1000_0000, rtl/skinkmax_io.sv) through /dev/mem,
 // as the log has OpenSBI's console up to the point Linux's framebuffer
-// console takes over and this is the rest; and powers off. Built against the
-// kernel's own nolibc (tools/include/nolibc), so it needs no C library.
+// console takes over, and this is the rest.
 
+#include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/mount.h>
-#include <sys/reboot.h>
 #include <unistd.h>
 
 #define LOG_ADDR 0x10000000
@@ -102,7 +101,7 @@ static void report_memstat(volatile uint64_t *ms)
 	unsigned long tenths = (unsigned long)(c[MS_CYCLES] ? c[MS_REFILL_WAIT] * 1000 / c[MS_CYCLES] : 0);
 	char line[256];
 	snprintf(line, sizeof line,
-	         "Memory, from power-up to /init (the loader too): %lu M cycles\n"
+	         "Memory, from power-up to rc.init (the loader too): %lu M cycles\n"
 	         "  refills: %lu instruction, %lu data (%lu and %lu cycles each); %lu write-backs\n"
 	         "  waiting on refills: %lu.%lu%% of the cycles\n",
 	         (unsigned long)(c[MS_CYCLES] / 1000000), (unsigned long)c[MS_FETCH_REFILLS],
@@ -123,21 +122,13 @@ int main(void)
 		if (p != MAP_FAILED) memstat = p;
 	}
 
-	say("\nSkink Max: userland is running.\n");
 	if (memstat)
 		report_memstat(memstat);
 	else
 		say("Memory: no counters\n");
 
-	log_str("\n---- the kernel's log, copied by /init ----\n");
+	log_str("\n---- the kernel's log, copied by bootlog ----\n");
 	copy_kmsg();
 	log_str("---- end of the kernel's log ----\n");
-
-	say("Powering off.\n");
-	log_str("\nDone.\n");
-	if (mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY, NULL) != 0)
-		say("The root wouldn't go read-only\n");
-	reboot(LINUX_REBOOT_CMD_POWER_OFF);
-	say("reboot(POWER_OFF) came back\n");
-	for (;;) sleep(3600);
+	return 0;
 }
