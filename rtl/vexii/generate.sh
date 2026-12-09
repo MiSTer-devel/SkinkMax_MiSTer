@@ -5,8 +5,10 @@
 #
 # Generated from VexiiRiscv commit 0896e24a. Needs sbt and a JDK (jni.h).
 # The options are the ones measured in docs/skink-max.md (cpu_emu), plus:
-# 16K 4-way caches, 64-bit memory buses to match the DDR3 port, the cycle
-# and instret counters, and Skink Max's address map as the PMA regions
+# 32K 8-way caches (a way can be at most a 4K page: the caches are indexed
+# with the address before translation), 64-bit memory buses to match the
+# DDR3 port, the cycle and instret counters, and Skink Max's address map as
+# the PMA regions
 # (RAM cached and executable; the CLINT, the PLIC, our devices and the
 # SDRAM, which holds the framebuffer, uncached).
 set -e
@@ -16,8 +18,8 @@ cd "$VEXII"
 "${SBT:-sbt}" "runMain vexiiriscv.Generate \
   --xlen=64 --with-rvm --with-rva --with-rvf --with-rvd --with-rvc \
   --with-supervisor --performance-counters=0 \
-  --with-fetch-l1 --fetch-l1-sets=64 --fetch-l1-ways=4 --fetch-l1-mem-data-width-min=64 \
-  --with-lsu-l1 --lsu-l1-sets=64 --lsu-l1-ways=4 --lsu-l1-mem-data-width-min=64 \
+  --with-fetch-l1 --fetch-l1-sets=64 --fetch-l1-ways=8 --fetch-l1-mem-data-width-min=64 \
+  --with-lsu-l1 --lsu-l1-sets=64 --lsu-l1-ways=8 --lsu-l1-mem-data-width-min=64 \
   --with-btb --with-ras --with-gshare --regfile-async --allow-bypass-from=0 \
   --region base=80000000,size=10000000,main=1,exe=1 \
   --region base=2000000,size=10000,main=0,exe=0 \

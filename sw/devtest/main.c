@@ -416,7 +416,7 @@ static void watch(void)
 
 #define LINE   64
 #define SWEEP  65536
-#define DCACHE (16 * 1024)   // the data cache's size, as rtl/vexii/generate.sh makes it
+#define DCACHE (32 * 1024)   // the data cache's size, as rtl/vexii/generate.sh makes it
 #define SWEEP_LINES  (SWEEP / LINE)
 #define DCACHE_LINES (DCACHE / LINE)
 static uint8_t sweep_a[SWEEP] __attribute__((aligned(LINE)));
