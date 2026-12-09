@@ -48,6 +48,36 @@
 #define SPI_RX_EMPTY    (1u << 31)
 #define SPI_TX_FULL     (1u << 31)
 
+// The card engine, in the same controller (rtl/skinkmax_spi.sv)
+#define ENG_CMD       ((volatile uint64_t *)(SPI_BASE + 0x80))
+#define ENG_BLKLEN    ((volatile uint64_t *)(SPI_BASE + 0x88))
+#define ENG_TIMEOUT   ((volatile uint64_t *)(SPI_BASE + 0x90))
+#define ENG_STATUS    ((volatile uint64_t *)(SPI_BASE + 0x98))
+#define ENG_BUFDONE   ((volatile uint64_t *)(SPI_BASE + 0xA0))
+#define ENG_IE        ((volatile uint64_t *)(SPI_BASE + 0xA8))
+#define ENG_COUNT     ((volatile uint64_t *)(SPI_BASE + 0xB0))
+#define ENG_BUF(i)    ((volatile uint64_t *)(SPI_BASE + 0x400 + 0x200 * (i)))
+#define ENG_ABORT     0ull
+#define ENG_COMMAND   1ull
+#define ENG_READ      2ull
+#define ENG_WRITE     3ull
+#define ENG_R1B       (1ull << 3)
+#define ENG_MORE1     (1ull << 4)   // R2
+#define ENG_MORE4     (2ull << 4)   // R3, R7
+#define ENG_MULTI     (1ull << 6)
+#define ENG_CHECK     (1ull << 7)
+#define ENG_INDEX(n)  ((uint64_t)(n) << 8)
+#define ENG_BLOCKS(n) ((uint64_t)(n) << 16)
+#define ENG_ARG(a)    ((uint64_t)(uint32_t)(a) << 32)
+#define ENG_RUNNING   1ull
+#define ENG_READY     2ull
+#define ENG_FINISHED  4ull
+#define ENG_CPU_BUF(s) ((int)((s) >> 3) & 1)
+#define ENG_ERR(s)    ((int)((s) >> 4) & 7)
+#define ENG_R1(s)     ((uint8_t)((s) >> 8))
+#define ENG_R2(s)     ((uint8_t)((s) >> 16))
+#define ENG_R3(s)     ((uint32_t)((s) >> 32))
+
 #define VIDEO_STATUS_VBLANK   1u    // set as each vblank starts; write 1 to clear
 #define VIDEO_STATUS_IN_VBL   2u
 #define VIDEO_STATUS_PENDING  4u
