@@ -1,10 +1,11 @@
 // Skink Max: the CPU and everything it reaches.
 //
-// Bring-up steps 1 to 3 (docs/skink-max.md): VexiiRiscv, the DDR3 as RAM
-// at 0x80000000, the CLINT and PLIC, the log, and the framebuffer in the
-// SDRAM at 0x60000000. There's no boot ROM yet: MiSTer's loader sends the program
-// (boot1.rom, or the OSD's "Load program") into the bottom of RAM, and the
-// CPU starts there once it's in. Until a program has arrived the CPU is held
+// Bring-up steps 1 to 4 (docs/skink-max.md): VexiiRiscv, the DDR3 as RAM
+// at 0x80000000, the CLINT and PLIC, the log, the framebuffer in the SDRAM
+// at 0x60000000, and the card in the I/O board's slot over SPI. There's no
+// boot ROM yet: MiSTer's loader sends the program (boot1.rom, or the OSD's
+// "Load program") into the bottom of RAM, and the CPU starts there once
+// it's in. Until a program has arrived the CPU is held
 // in reset.
 //
 // Three clocks: clk (the CPU and the DDR3), clk_mem (the SDRAM) and clk_vid
@@ -51,6 +52,12 @@ module skinkmax_soc
 	output     [15:0] SDRAM_DQ_O,
 	output            SDRAM_DQ_OE,
 	input      [15:0] SDRAM_DQ_I,
+
+	// The card in the I/O board's slot (SPI)
+	output            SD_SCK,
+	output            SD_MOSI,
+	output            SD_CS,
+	input             SD_MISO,
 
 	// The picture, clk_vid's
 	output            HBlank,
@@ -184,6 +191,9 @@ wire [63:0] log_data;
 wire  [7:0] log_be;
 
 wire        video_sel, video_error;
+wire        spi_sel, spi_error, spi_irq;
+wire  [6:0] spi_offset;
+wire [63:0] spi_rdata;
 wire [11:0] video_offset;
 wire [63:0] video_rdata;
 wire        sd_push, sd_full, sd_done, sd_rsp_empty, sd_rsp_pop;
@@ -214,6 +224,10 @@ skinkmax_io #(.TIMEBASE_HZ(CLK_HZ)) io
 	.log_data(log_data),
 	.log_be(log_be),
 	.log_done(log_done),
+	.spi_sel(spi_sel),
+	.spi_offset(spi_offset),
+	.spi_rdata(spi_rdata),
+	.spi_error(spi_error),
 	.video_sel(video_sel),
 	.video_offset(video_offset),
 	.video_rdata(video_rdata),
@@ -347,9 +361,30 @@ skinkmax_sdram sdram
 );
 assign {SDRAM_DQMH, SDRAM_DQML} = sd_dqm;
 
-// Device interrupts, the PLIC's sources: 1 the video's vblank
+// Device interrupts, the PLIC's sources: 1 the video's vblank, 2 the card's
+// SPI controller
 wire video_irq;
-assign irq = {30'd0, video_irq};
+assign irq = {29'd0, spi_irq, video_irq};
+
+// ---- The card ----
+
+skinkmax_spi spi
+(
+	.clk(clk),
+	.reset(cpu_reset),
+	.sel(spi_sel),
+	.write(io_cmd_write),
+	.offset(spi_offset),
+	.wdata(io_cmd_data),
+	.mask(io_cmd_mask),
+	.rdata(spi_rdata),
+	.rerror(spi_error),
+	.irq(spi_irq),
+	.sck(SD_SCK),
+	.mosi(SD_MOSI),
+	.cs_n(SD_CS),
+	.miso(SD_MISO)
+);
 
 skinkmax_video video
 (

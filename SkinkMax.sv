@@ -26,7 +26,6 @@ module emu
 assign ADC_BUS  = 'Z;
 assign USER_OUT = '1;
 assign {UART_RTS, UART_TXD, UART_DTR} = 0;
-assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 
 assign VGA_SL = 0;
 assign VGA_F1 = 0;
@@ -156,6 +155,12 @@ skinkmax_soc #(.CLK_HZ(CLK_HZ)) soc
 	.SDRAM_DQ_O(sdram_dq_o),
 	.SDRAM_DQ_OE(sdram_dq_oe),
 	.SDRAM_DQ_I(SDRAM_DQ),
+
+	// The I/O board's SD slot: sys_top.v hands it over when a card is in it
+	.SD_SCK(SD_SCK),
+	.SD_MOSI(SD_MOSI),
+	.SD_CS(SD_CS),
+	.SD_MISO(SD_MISO),
 
 	.HBlank(HBlank),
 	.VBlank(VBlank),

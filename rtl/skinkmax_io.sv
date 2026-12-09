@@ -5,6 +5,7 @@
 //   0x1000_0000  the log (write a byte)                    bring-up only
 //   0x1000_0008  the timebase: mtime's rate in Hz (read)   bring-up only
 //   0x1000_1000  the video registers (skinkmax_video)
+//   0x1000_2000  the card's SPI controller (skinkmax_spi)
 //   0x6000_0000  the SDRAM, 128 MB (skinkmax_sdram)
 //
 // The log: each byte written goes into a strip at the top of the DDR3
@@ -58,6 +59,12 @@ module skinkmax_io
 	output reg  [7:0] log_be,
 	input             log_done,
 
+	// The card's SPI controller (skinkmax_spi)
+	output            spi_sel,
+	output      [6:0] spi_offset,
+	input      [63:0] spi_rdata,
+	input             spi_error,
+
 	// The video registers (skinkmax_video)
 	output            video_sel,
 	output     [11:0] video_offset,
@@ -84,6 +91,7 @@ wire is_plic  = cmd_address[31:26] == 6'b0000_11;     // 0x0C00_0000-0x0FFF_FFFF
 wire is_log   = cmd_address[31:3] == 29'h0200_0000;   // 0x1000_0000
 wire is_tb    = cmd_address[31:3] == 29'h0200_0001;   // 0x1000_0008
 wire is_video = cmd_address[31:12] == 20'h1000_1;
+wire is_spi   = cmd_address[31:7] == 25'h020_0040;   // 0x1000_2000-0x1000_207F
 wire is_sdram = cmd_address[31:27] == 5'b0110_0;      // 0x6000_0000-0x67FF_FFFF
 
 // The log takes a byte only when its last one is in the DDR3
@@ -105,6 +113,8 @@ wire take = cmd_valid && cmd_ready;
 
 assign video_sel    = take && is_video;
 assign video_offset = {cmd_address[11:3], 3'b000};
+assign spi_sel      = take && is_spi;
+assign spi_offset   = {cmd_address[6:3], 3'b000};
 assign sd_push      = take && is_sdram && !reset;
 assign sd_entry     = {cmd_write, cmd_address[26:3], cmd_data, cmd_mask};
 assign sd_rsp_pop   = sd_wait && !sd_rsp_empty;
@@ -145,13 +155,14 @@ skinkmax_plic plic
 );
 
 // The answer: a cycle after the access is taken, or the SDRAM's word
-typedef enum logic [2:0] {FROM_OTHER, FROM_CLINT, FROM_PLIC, FROM_VIDEO, FROM_SDRAM} from_t;
+typedef enum logic [2:0] {FROM_OTHER, FROM_CLINT, FROM_PLIC, FROM_VIDEO, FROM_SPI, FROM_SDRAM} from_t;
 from_t from = FROM_OTHER;
 reg [63:0] other_rdata;
 reg        other_error;
 always @(posedge clk) begin
 	rsp_valid   <= take && !reset && !(is_sdram && !cmd_write);
-	from        <= is_clint ? FROM_CLINT : is_plic ? FROM_PLIC : is_video ? FROM_VIDEO : FROM_OTHER;
+	from        <= is_clint ? FROM_CLINT : is_plic ? FROM_PLIC : is_video ? FROM_VIDEO
+	             : is_spi ? FROM_SPI : FROM_OTHER;
 	other_rdata <= is_tb ? TIMEBASE_HZ : 64'd0;
 	other_error <= !(is_clint || is_log || is_tb || is_sdram) || (is_tb && cmd_write);
 
@@ -173,6 +184,7 @@ always @* begin
 		FROM_CLINT: begin rsp_data = clint_rdata; rsp_error = clint_rerror; end
 		FROM_PLIC:  begin rsp_data = plic_rdata;  rsp_error = plic_rerror;  end
 		FROM_VIDEO: begin rsp_data = video_rdata; rsp_error = video_error;  end
+		FROM_SPI:   begin rsp_data = spi_rdata;   rsp_error = spi_error;    end
 		default:    begin rsp_data = other_rdata; rsp_error = other_error;  end
 	endcase
 end

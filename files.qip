@@ -2,6 +2,7 @@ set_global_assignment -name VERILOG_FILE rtl/vexii/VexiiRiscv.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_cdc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_clint.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_plic.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_spi.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_io.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_ddr.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_sdram.sv
