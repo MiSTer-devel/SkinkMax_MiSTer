@@ -116,6 +116,11 @@
 			interrupts-extended = <&plic 6>;
 		};
 
+		rng@10007000 {
+			compatible = "skinkmax,rng";
+			reg = <0x0 0x10007000 0x0 0x18>;
+		};
+
 		// Set up by OpenSBI's console (sw/opensbi/skinkmax/console.c)
 		framebuffer@60000000 {
 			compatible = "simple-framebuffer";

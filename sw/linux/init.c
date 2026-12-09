@@ -8,7 +8,9 @@
 // the card was built), and a write read back after the cache is dropped.
 // Then step 5's devices: the clock's time, the input devices, 5 s of a
 // tone through ALSA (timed), and after the kernel's log, 30 s of whatever's
-// typed, moved or pressed.
+// typed, moved or pressed. Then the random number generator: whether
+// hw_random picked it, whether the kernel's own generator is seeded, and
+// 1 MiB from /dev/hwrng, timed.
 // Then it copies the kernel's log into the bring-up log (0x1000_0000,
 // rtl/skinkmax_io.sv) through /dev/mem: the log has OpenSBI's console up to
 // the point Linux's framebuffer console takes over, and this is the rest.
@@ -24,6 +26,7 @@
 #include <sys/mman.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
+#include <sys/random.h>
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
@@ -277,6 +280,55 @@ static void test_rtc(void)
 	    tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, (unsigned long)now.tv_sec);
 }
 
+// A line of a file in sysfs into line, its newline dropped; "?" if there's
+// none
+static const char *sys_line(const char *path, char *line, size_t size)
+{
+	int fd = open(path, O_RDONLY);
+	ssize_t n = fd < 0 ? -1 : read(fd, line, size - 1);
+	if (fd >= 0) close(fd);
+	if (n <= 0) return "?";
+	line[n] = 0;
+	char *nl = strchr(line, '\n');
+	if (nl) *nl = 0;
+	return line;
+}
+
+// The random number generator: hw_random's choice and the quality it
+// credits, whether the kernel's generator is seeded (getrandom without
+// waiting), and how fast /dev/hwrng reads (8 bytes a word, 68,359 words a
+// second: 546,875 bytes a second)
+static void test_rng(void)
+{
+	char name[64], quality[16];
+	say("Random: hw_random has '%s', quality %s\n",
+	    sys_line("/sys/class/misc/hw_random/rng_current", name, sizeof name),
+	    sys_line("/sys/class/misc/hw_random/rng_quality", quality, sizeof quality));
+	unsigned char b[32];
+	struct timespec up;
+	clock_gettime(CLOCK_BOOTTIME, &up);
+	long r = getrandom(b, sizeof b, GRND_NONBLOCK);
+	say("Random: getrandom without waiting, at %lu ms after boot: %s\n", ms(&up),
+	    r == (long)sizeof b ? "seeded" : "not seeded yet");
+
+	int fd = open("/dev/hwrng", O_RDONLY);
+	if (fd < 0) {
+		say("Random: no /dev/hwrng\n");
+		return;
+	}
+	long total = 0;
+	unsigned long t = now_ms();
+	while (total < (1 << 20)) {
+		ssize_t n = read(fd, buf, sizeof buf);
+		if (n <= 0) break;
+		total += n;
+	}
+	t = now_ms() - t;
+	close(fd);
+	say("Random: %ld bytes from /dev/hwrng in %lu ms, %lu bytes/s (546,875 expected)\n", total, t,
+	    t ? (unsigned long)(total * 1000 / (long)t) : 0);
+}
+
 // The input devices, from /proc/bus/input/devices: each one's name
 static void show_input(void)
 {
@@ -454,6 +506,7 @@ int main(void)
 
 	crc_init();
 	mount("proc", "/proc", "proc", 0, NULL);
+	mount("sysfs", "/sys", "sysfs", 0, NULL);
 	show_root();
 	count_boots();
 	test_read();
@@ -462,6 +515,7 @@ int main(void)
 	test_rtc();
 	show_input();
 	test_sound();
+	test_rng();
 
 	log_str("\n---- the kernel's log, copied by /init ----\n");
 	copy_kmsg();

@@ -1,0 +1,7 @@
+
+config HW_RANDOM_SKINKMAX
+	tristate "Skink Max's random number generator"
+	depends on HW_RANDOM && RISCV
+	help
+	  The ring-oscillator random number generator in Skink Max's core,
+	  with NIST SP 800-90B's health tests.

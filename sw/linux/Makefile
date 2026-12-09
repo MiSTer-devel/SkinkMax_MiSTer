@@ -12,8 +12,9 @@
 #     kernel 2M up and gives it the device tree (skinkmax.dts)
 #   Linux, the long-term 6.18 release: allnoconfig plus kernel.config; its
 #     root is the card's ext4 partition, through our driver for the card
-#     (skinkmax_sd.c); our drivers for the mouse and pads (skinkmax_input.c)
-#     and the sound (skinkmax_sound.c); the kernel's own for the clock and
+#     (skinkmax_sd.c); our drivers for the mouse and pads (skinkmax_input.c),
+#     the sound (skinkmax_sound.c) and the random number generator
+#     (skinkmax_rng.c); the kernel's own for the clock and
 #     the keyboard
 #   The root filesystem: /sbin/init (init.c, built against the kernel's
 #     nolibc, a test of the card and the devices), and /test/data.bin, 8 MiB of
@@ -92,7 +93,7 @@ $(B)/root/sbin/init: $(B)/init
 # Our drivers go into the kernel's tree beside its own of their kind, each
 # with its Kconfig entry (Kconfig.<driver>): the card's with the MMC hosts,
 # the mouse and pads' with the miscellaneous input drivers, the sound's with
-# the generic sound drivers
+# the generic sound drivers, the random number generator's with the others
 DRIVERS :=
 
 # $(1) the driver, $(2) its directory in the tree, $(3) its Kconfig symbol
@@ -106,6 +107,7 @@ endef
 $(eval $(call driver,skinkmax_sd,drivers/mmc/host,MMC_SKINKMAX))
 $(eval $(call driver,skinkmax_input,drivers/input/misc,INPUT_SKINKMAX))
 $(eval $(call driver,skinkmax_sound,sound/drivers,SND_SKINKMAX))
+$(eval $(call driver,skinkmax_rng,drivers/char/hw_random,HW_RANDOM_SKINKMAX))
 
 $(KO)/.config: kernel.config $(DRIVERS)
 	@mkdir -p $(KO)
