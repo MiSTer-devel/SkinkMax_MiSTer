@@ -1,13 +1,20 @@
-# Skink Max bring-up step 3: OpenSBI with Linux as its payload, in one
-# boot1.rom that MiSTer's loader puts at the bottom of RAM (0x80000000).
+# Skink Max's system on its card (bring-up step 4).
 #
-#   make            build/boot1.rom
+#   make            build/SKINKMAX.BIN: OpenSBI with the device tree and
+#                   Linux, which the boot loader (../boot) loads from the
+#                   card's FAT32 partition into the bottom of RAM
+#   make card       build/card.img, a whole card to write with any imaging
+#                   tool: SKINKMAX.BIN on FAT32 (256 MiB), and the root
+#                   filesystem on ext4 (1 GiB)
 #
 # The pieces:
 #   OpenSBI v1.9 with our platform (../opensbi/skinkmax), which starts the
 #     kernel 2M up and gives it the device tree (skinkmax.dts)
-#   Linux, the long-term 6.18 release: allnoconfig plus kernel.config, with
-#     an initramfs built in holding init.c, built against the kernel's nolibc
+#   Linux, the long-term 6.18 release: allnoconfig plus kernel.config; its
+#     root is the card's ext4 partition
+#   The root filesystem: /sbin/init (init.c, built against the kernel's
+#     nolibc, a test of the card), and /test/data.bin, 8 MiB of
+#     pseudo-random bytes with their CRC-32 (Python's zlib) in data.crc
 #
 # Downloads are pinned: the kernel by its SHA-256 from kernel.org's
 # sha256sums.asc, OpenSBI by its commit. Everything builds with Clang and
@@ -35,7 +42,7 @@ OSO := $(B)/opensbi-build
 SYS := $(B)/sysroot
 KMAKE := $(MAKE) -C $(K) O=$(KO) ARCH=riscv LLVM=$(LLVM_SUFFIX)
 
-all: $(B)/boot1.rom
+all: $(B)/SKINKMAX.BIN
 
 # ---- Sources ----
 
@@ -67,28 +74,28 @@ $(B)/init: init.c $(SYS)/include/nolibc.h
 		-Os -Wall -static -nostdlib -nostdinc -fno-builtin -fuse-ld=lld$(LLVM_SUFFIX) -fno-stack-protector \
 		-fno-asynchronous-unwind-tables -I $(SYS)/include -include nolibc.h $< -o $@
 
-$(B)/initramfs.list: $(B)/init
-	printf '%s\n' \
-		'dir /dev 0755 0 0' \
-		'nod /dev/console 0600 0 0 c 5 1' \
-		'nod /dev/mem 0600 0 0 c 1 1' \
-		'nod /dev/kmsg 0644 0 0 c 1 11' \
-		'dir /proc 0755 0 0' \
-		'dir /sys 0755 0 0' \
-		'file /init $(B)/init 0755 0 0' > $@
+# The root filesystem's contents. /dev is devtmpfs, mounted by the kernel.
+$(B)/root/sbin/init: $(B)/init
+	rm -rf $(B)/root
+	mkdir -p $(B)/root/sbin $(B)/root/dev $(B)/root/proc $(B)/root/sys $(B)/root/tmp \
+		$(B)/root/var $(B)/root/test
+	cp $< $@
+	python3 -c 'import random, zlib; d = random.Random(1).randbytes(8 << 20); \
+		open("$(B)/root/test/data.bin", "wb").write(d); \
+		open("$(B)/root/test/data.crc", "w").write("%08x\n" % zlib.crc32(d))'
 
 # ---- The kernel ----
 
 $(KO)/.config: kernel.config $(K)/Makefile
 	@mkdir -p $(KO)
-	{ cat kernel.config; echo 'CONFIG_INITRAMFS_SOURCE="$(B)/initramfs.list"'; } > $(B)/kernel.fragment
+	cp kernel.config $(B)/kernel.fragment
 	$(KMAKE) KCONFIG_ALLCONFIG=$(B)/kernel.fragment allnoconfig >/dev/null
 	@# Every option asked for must have stuck
 	@grep '^CONFIG_' $(B)/kernel.fragment | while read -r l; do \
 		grep -qxF "$$l" $@ || { echo "kernel config: $$l didn't stick" >&2; rm -f $@; exit 1; }; \
 	done
 
-$(KO)/arch/riscv/boot/Image: $(KO)/.config $(B)/initramfs.list $(B)/init
+$(KO)/arch/riscv/boot/Image: $(KO)/.config
 	$(KMAKE) -j$(JOBS) Image
 
 # ---- The device tree and OpenSBI ----
@@ -99,13 +106,20 @@ $(B)/skinkmax.dtb: skinkmax.dts
 
 OSBI_PLATFORM := $(wildcard ../opensbi/skinkmax/*)
 
-$(B)/boot1.rom: $(KO)/arch/riscv/boot/Image $(B)/skinkmax.dtb $(OS)/Makefile $(OSBI_PLATFORM)
+$(B)/SKINKMAX.BIN: $(KO)/arch/riscv/boot/Image $(B)/skinkmax.dtb $(OS)/Makefile $(OSBI_PLATFORM)
 	$(MAKE) -C $(OS) O=$(OSO) LLVM=$(LLVM_SUFFIX) \
 		PLATFORM_DIR=$(abspath ../opensbi) PLATFORM=skinkmax \
 		FW_PAYLOAD_PATH=$(KO)/arch/riscv/boot/Image FW_FDT_PATH=$(B)/skinkmax.dtb
 	cp $(OSO)/platform/skinkmax/firmware/fw_payload.bin $@
 
 clean:
-	rm -rf $(KO) $(OSO) $(SYS) $(B)/init $(B)/initramfs.list $(B)/skinkmax.dtb $(B)/boot1.rom
+	rm -rf $(KO) $(OSO) $(SYS) $(B)/init $(B)/root $(B)/skinkmax.dtb $(B)/SKINKMAX.BIN $(B)/card.img
 
-.PHONY: all clean
+# ---- The card ----
+
+card: $(B)/card.img
+
+$(B)/card.img: $(B)/SKINKMAX.BIN $(B)/root/sbin/init ../../tools/mkcard.sh
+	../../tools/mkcard.sh $@ 256 $(B)/SKINKMAX.BIN 1024 $(B)/root
+
+.PHONY: all card clean

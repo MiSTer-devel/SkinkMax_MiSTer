@@ -11,7 +11,7 @@
 	model = "Skink Max";
 
 	chosen {
-		bootargs = "earlycon=sbi console=tty0";
+		bootargs = "earlycon=sbi console=tty0 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw";
 	};
 
 	cpus {
@@ -44,6 +44,13 @@
 		reg = <0x0 0x80000000 0x0 0x0fff0000>;
 	};
 
+	// The CPU's clock, which the SPI controller divides
+	clk_sys: clock-70000000 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <70000000>;
+	};
+
 	soc {
 		#address-cells = <2>;
 		#size-cells = <2>;
@@ -64,6 +71,26 @@
 			interrupt-controller;
 			interrupts-extended = <&cpu0_intc 11>, <&cpu0_intc 9>;
 			riscv,ndev = <31>;
+		};
+
+		// The I/O board's SD slot, over SPI (rtl/skinkmax_spi.sv)
+		spi@10002000 {
+			compatible = "sifive,spi0";
+			reg = <0x0 0x10002000 0x0 0x80>;
+			interrupts-extended = <&plic 2>;
+			clocks = <&clk_sys>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			mmc@0 {
+				compatible = "mmc-spi-slot";
+				reg = <0>;
+				// 70 MHz / 6 = 11.7 MHz (divider 2): MISO is read within a half
+				// period, so faster is left until it is measured
+				spi-max-frequency = <11666667>;
+				voltage-ranges = <3300 3300>;
+				disable-wp;
+			};
 		};
 
 		// Set up by OpenSBI's console (sw/opensbi/skinkmax/console.c)
