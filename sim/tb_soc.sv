@@ -16,6 +16,14 @@
 //     FRAMES/frame_NNN.ppm, and each frame's size is checked.
 //   * The I/O board's SD slot: an SD card in SPI mode (sd_card.sv) holding
 //     the image +sd names, or none (MISO pulled up), with D_SD each way.
+//   * MiSTer's inputs, as hps_io hands them over: the time (sent before the
+//     program, as Main does); the keyboard, hps_io's own PS/2 device
+//     (ps2_device in sys/hps_io.sv) at the core's PS2DIV, answering the
+//     host's commands as Main_MiSTer does (user_io.cpp), and once the LEDs
+//     are set, typing A (1C F0 1C); a mouse event every 20,000 cycles and a
+//     pad change every 30,000, in patterns the test checks.
+//   * The sound out: while it plays, each frame must be the next of the
+//     test's pattern (left n, right ~n).
 //
 // The clocks drift against each other (their periods rounded to 1 ps), as
 // the design treats them as unrelated.
@@ -68,6 +76,16 @@ wire        SD_SCK, SD_MOSI, SD_CS, SD_MISO;
 wire        HBlank, VBlank, HSync, VSync;
 wire  [7:0] R, G, B;
 
+reg  [32:0] timestamp = 0;
+wire        kbd_clk_in, kbd_dat_in, kbd_clk_out, kbd_dat_out;
+reg  [24:0] ps2_mouse = 0;
+reg  [15:0] ps2_mouse_ext = 0;
+reg  [31:0] joystick [6];
+reg  [15:0] analog_l [6];
+reg  [15:0] analog_r [6];
+wire [15:0] audio_l, audio_r;
+initial for (int i = 0; i < 6; i++) begin joystick[i] = 0; analog_l[i] = 0; analog_r[i] = 0; end
+
 skinkmax_soc soc
 (
 	.clk(clk_sys), .clk_mem(clk_mem), .clk_vid(clk_vid), .reset(reset),
@@ -81,6 +99,11 @@ skinkmax_soc soc
 	.SDRAM_BA(SDRAM_BA), .SDRAM_A(SDRAM_A), .SDRAM_DQML(SDRAM_DQML), .SDRAM_DQMH(SDRAM_DQMH),
 	.SDRAM_DQ_O(SDRAM_DQ_O), .SDRAM_DQ_OE(SDRAM_DQ_OE), .SDRAM_DQ_I(SDRAM_DQ),
 	.SD_SCK(SD_SCK), .SD_MOSI(SD_MOSI), .SD_CS(SD_CS), .SD_MISO(SD_MISO),
+	.timestamp(timestamp),
+	.kbd_clk_in(kbd_clk_in), .kbd_dat_in(kbd_dat_in), .kbd_clk_out(kbd_clk_out), .kbd_dat_out(kbd_dat_out),
+	.ps2_mouse(ps2_mouse), .ps2_mouse_ext(ps2_mouse_ext),
+	.joystick(joystick), .analog_l(analog_l), .analog_r(analog_r),
+	.audio_l(audio_l), .audio_r(audio_r),
 	.HBlank(HBlank), .VBlank(VBlank), .HSync(HSync), .VSync(VSync), .R(R), .G(G), .B(B)
 );
 
@@ -222,6 +245,120 @@ always @(posedge clk_sys) begin
 	end
 end
 
+// ---- MiSTer's inputs ----
+localparam longint TIMESTAMP = 1_765_000_000;   // 2025-12-06 05:46:40 UTC
+localparam int     PS2DIV    = 2500;            // SkinkMax.sv's
+
+reg clk_ps2 = 0;
+int ps2_cnt = 0;
+always @(posedge clk_sys) begin
+	ps2_cnt <= ps2_cnt + 1;
+	if (ps2_cnt == PS2DIV) begin clk_ps2 <= ~clk_ps2; ps2_cnt <= 0; end
+end
+
+reg  [7:0] kbd_wdata = 0;
+reg        kbd_we = 0, kbd_rd = 0;
+wire [8:0] kbd_host;
+ps2_device keyboard
+(
+	.clk_sys(clk_sys), .wdata(kbd_wdata), .we(kbd_we),
+	.ps2_clk(clk_ps2), .ps2_clk_out(kbd_clk_in), .ps2_dat_out(kbd_dat_in), .tx_empty(),
+	// Data held high for its first cycles: its registers start random here,
+	// at 0 on the FPGA, and random ones can look like a start bit
+	.ps2_clk_in(kbd_clk_out), .ps2_dat_in(kbd_dat_out || cycle < 10),
+	.rdata(kbd_host), .rd(kbd_rd)
+);
+
+// Its registers start at 0 on the FPGA; here they'd start random
+initial begin
+	keyboard.wptr     = 0;
+	keyboard.rptr     = 0;
+	keyboard.has_data = 0;
+end
+
+// Main_MiSTer's answers to the host's commands
+byte kbd_out [$];
+bit  kbd_arg = 0;
+byte kbd_last = 0;
+int  kbd_cmds = 0;
+always @(posedge clk_sys) begin
+	kbd_we <= 0;
+	kbd_rd <= 0;
+	if (kbd_host[8] && !kbd_rd) begin
+		byte b;
+		b = kbd_host[7:0];
+		kbd_rd   <= 1;
+		kbd_cmds <= kbd_cmds + 1;
+		$display("[KBD] host sent %02x", b);
+		if (kbd_arg) begin
+			kbd_arg = 0;
+			kbd_out.push_back(8'hFA);
+			if (kbd_last == 8'hF0 && b == 0) kbd_out.push_back(8'h02);
+			// The LEDs are set: a key, as typed
+			if (kbd_last == 8'hED) begin
+				kbd_out.push_back(8'h1C);
+				kbd_out.push_back(8'hF0);
+				kbd_out.push_back(8'h1C);
+			end
+		end else case (b)
+			8'hFF: begin kbd_out.push_back(8'hFA); kbd_out.push_back(8'hAA); end
+			8'hF2: begin kbd_out.push_back(8'hFA); kbd_out.push_back(8'hAB); kbd_out.push_back(8'h83); end
+			8'hED, 8'hF3, 8'hF0: begin kbd_out.push_back(8'hFA); kbd_arg = 1; end
+			8'hF4, 8'hF5, 8'hF6, 8'hFA: kbd_out.push_back(8'hFA);
+			8'hEE: kbd_out.push_back(8'hEE);
+			default: kbd_out.push_back(8'hFE);
+		endcase
+		kbd_last = b;
+	end else if (kbd_out.size() != 0 && !kbd_host[8]) begin
+		kbd_wdata <= kbd_out.pop_front();
+		kbd_we    <= 1;
+	end
+end
+
+// The time, before the program; a mouse event every 20,000 cycles: right 3,
+// down 2, the wheel 1, buttons n % 8 and extra buttons n; a pad change
+// every 30,000: pad i's buttons (n << 4) * (i + 1), its left stick their
+// low half ^ 0x5A5A, its right stick their low half inverted
+int mouse_n = 0, pad_n = 0;
+always @(posedge clk_sys) begin
+	if (cycle == 50) timestamp <= {~timestamp[32], 32'(TIMESTAMP)};
+	if (cycle > 0 && cycle % 20_000 == 0) begin
+		mouse_n       <= mouse_n + 1;
+		ps2_mouse     <= {~ps2_mouse[24], 8'hFE, 8'h03, 2'b00, 1'b1, 1'b0, 1'b1, 3'(mouse_n % 8)};
+		ps2_mouse_ext <= {8'(mouse_n), 8'h01};
+	end
+	if (cycle > 0 && cycle % 30_000 == 0) begin
+		pad_n <= pad_n + 1;
+		for (int i = 0; i < 6; i++) begin
+			reg [31:0] j;
+			j = (32'(pad_n) << 4) * 32'(i + 1);
+			joystick[i] <= j;
+			analog_l[i] <= j[15:0] ^ 16'h5A5A;
+			analog_r[i] <= ~j[15:0];
+		end
+	end
+end
+
+// ---- The sound out ----
+reg  [31:0] played_was = 0;
+reg  [15:0] snd_next = 0;
+longint     snd_frames = 0, snd_wrong = 0, snd_first = 0, snd_last = 0;
+always @(posedge clk_sys) begin
+	played_was <= soc.sound.played;
+	if (soc.sound.played == 0) snd_next <= 0;
+	else if (soc.sound.play && soc.sound.played == played_was + 1) begin
+		if (audio_l != snd_next || audio_r != ~snd_next) begin
+			if (snd_wrong < 10) $display("[SOUND] frame %0d: %04x %04x, expected %04x %04x",
+			                            snd_frames, audio_l, audio_r, snd_next, ~snd_next);
+			snd_wrong <= snd_wrong + 1;
+		end
+		if (snd_frames == 0) snd_first <= cycle;
+		snd_last   <= cycle;
+		snd_next   <= audio_l + 1'd1;
+		snd_frames <= snd_frames + 1;
+	end
+end
+
 // ---- The loader, and Main's reset ----
 string  rom, frames_dir;
 longint max_cycles;
@@ -338,11 +475,15 @@ endtask
 // ---- The end ----
 task finish;
 	int errs;
-	errs = chip0.errors + chip1.errors + bus_fights + bad_frames + outside + card.errors;
+	errs = chip0.errors + chip1.errors + bus_fights + bad_frames + outside + card.errors + int'(snd_wrong);
 	$display("SDRAM: chip 0 %0d errors, %0d refreshes, %0d activates; chip 1 %0d errors, %0d refreshes, %0d activates",
 	         chip0.errors, chip0.refreshes, chip0.acts, chip1.errors, chip1.refreshes, chip1.acts);
 	$display("screen: %0d frames, %0d written, %0d bad", nframes, ndumped, bad_frames);
 	if (sd_present) $display("card: %0d errors", card.errors);
+	if (kbd_cmds != 0) $display("keyboard: %0d bytes from the host", kbd_cmds);
+	if (snd_frames != 0)
+		$display("sound: %0d frames, %0d wrong, %0d cycles a frame (70 MHz / 48 kHz = 1458.33)", snd_frames, snd_wrong,
+		         snd_frames > 1 ? (snd_last - snd_first) / (snd_frames - 1) : 0);
 	$display("%s at cycle %0d", errs == 0 ? "PASS" : "FAIL", cycle);
 	$finish;
 endtask
