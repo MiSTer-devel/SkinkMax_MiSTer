@@ -5,7 +5,7 @@ export PATH=/usr/sbin:/usr/bin
 # completing, by libedit (dash's set -o emacs).
 set -o emacs
 #
-# The prompt, as Debian's root prompt in bash shows it, user@host:dir# ,
+# The prompt, as Debian's bash shows it, user@host:dir$ , or # for root,
 # the user and host in bright green, the directory in bright blue
 # (console_codes(4): SGR 1, 32, 34, 0), as Skink 2's. Each escape is
 # between two \001s, which libedit sends as they are and counts no columns
@@ -16,8 +16,10 @@ set -o emacs
 # byte of octal num (POSIX's echo, XSI).
 e=$(echo '\033')
 s=$(echo '\001')
-PS1="$s$e[1;32m$s${USER:-root}@$(uname -n)$s$e[0m$s:$s$e[1;34m$s\${PWD}$s$e[0m$s# "
-unset e s
+p='$'
+[ "$(id -u)" -eq 0 ] && p='#'
+PS1="$s$e[1;32m$s$(id -un)@$(uname -n)$s$e[0m$s:$s$e[1;34m$s\${PWD}$s$e[0m$s$p "
+unset e s p
 #
 # ls in colour on the terminal, as Ubuntu's ~/.bashrc has it: directories
 # bright blue, links bright cyan, programs bright green, and the rest of
