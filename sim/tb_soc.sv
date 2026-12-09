@@ -1,0 +1,324 @@
+`timescale 1ns/1ps
+// Skink Max: skinkmax_soc in Verilator (--timing), with its three clocks,
+// against models of what's outside it:
+//
+//   * MiSTer's DDRAM port: an Avalon-MM slave that's deliberately awkward,
+//     raising waitrequest (DDRAM_BUSY) on a random third of cycles and
+//     answering a read burst 20 cycles late.
+//   * MiSTer's loader: the program a byte at a time, honouring ioctl_wait,
+//     with the core held in reset (status bit 0) until it's in, as Main does.
+//   * The SDRAM board: two chips (sdram_chip.sv, from Skink2_MiSTer's sim:
+//     Alliance's AS4C32M16SB by its datasheet, every rule it breaks counted),
+//     the second selected by nCS high, as the board's inverter does; DQM
+//     from A12/A11, as the board wires it; the board's delays D_CLK (the
+//     chip's clock), D_OUT (our pins to the chip) and D_IN (back).
+//   * The screen: every frame that differs from the last is written to
+//     FRAMES/frame_NNN.ppm, and each frame's size is checked.
+//
+// The clocks drift against each other (their periods rounded to 1 ps), as
+// the design treats them as unrelated.
+//
+// The log's bytes are printed as they land in the DDR3. The run ends at
+// "Done.", at +cycles=N (clk_sys), or at an SDRAM error, which fails it.
+//
+//   +rom=FILE      the program (default sw/bringup/build-sim/boot1.rom)
+//   +frames=DIR    where frames go (default sim/frames)
+//   +cycles=N      the most clk_sys cycles to run
+
+module tb_soc
+#(
+	parameter real D_CLK = 4.0,
+	parameter real D_OUT = 4.0,
+	parameter real D_IN  = 1.5
+);
+
+// ---- Clocks: 70 MHz, 116.67 MHz, 25 MHz ----
+reg clk_sys = 0, clk_mem = 0, clk_vid = 0;
+always #7.143 clk_sys = ~clk_sys;
+always #4.286 clk_mem = ~clk_mem;
+always #20.0  clk_vid = ~clk_vid;
+
+// ---- The SoC ----
+reg         reset = 1;
+reg         ioctl_download = 0, ioctl_wr = 0;
+reg  [26:0] ioctl_addr = 0;
+reg   [7:0] ioctl_dout = 0;
+wire        ioctl_wait, running;
+
+reg         DDRAM_BUSY = 0, DDRAM_DOUT_READY = 0;
+reg  [63:0] DDRAM_DOUT = 0;
+wire  [7:0] DDRAM_BURSTCNT, DDRAM_BE;
+wire [28:0] DDRAM_ADDR;
+wire        DDRAM_RD, DDRAM_WE;
+wire [63:0] DDRAM_DIN;
+
+wire        SDRAM_nCS, SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE, SDRAM_DQML, SDRAM_DQMH, SDRAM_DQ_OE;
+wire  [1:0] SDRAM_BA;
+wire [12:0] SDRAM_A;
+wire [15:0] SDRAM_DQ_O;
+wire [15:0] SDRAM_DQ;
+
+wire        HBlank, VBlank, HSync, VSync;
+wire  [7:0] R, G, B;
+
+skinkmax_soc soc
+(
+	.clk(clk_sys), .clk_mem(clk_mem), .clk_vid(clk_vid), .reset(reset),
+	.ioctl_download(ioctl_download), .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr),
+	.ioctl_dout(ioctl_dout), .ioctl_wait(ioctl_wait),
+	.running(running),
+	.DDRAM_BUSY(DDRAM_BUSY), .DDRAM_BURSTCNT(DDRAM_BURSTCNT), .DDRAM_ADDR(DDRAM_ADDR),
+	.DDRAM_DOUT(DDRAM_DOUT), .DDRAM_DOUT_READY(DDRAM_DOUT_READY), .DDRAM_RD(DDRAM_RD),
+	.DDRAM_DIN(DDRAM_DIN), .DDRAM_BE(DDRAM_BE), .DDRAM_WE(DDRAM_WE),
+	.SDRAM_nCS(SDRAM_nCS), .SDRAM_nRAS(SDRAM_nRAS), .SDRAM_nCAS(SDRAM_nCAS), .SDRAM_nWE(SDRAM_nWE),
+	.SDRAM_BA(SDRAM_BA), .SDRAM_A(SDRAM_A), .SDRAM_DQML(SDRAM_DQML), .SDRAM_DQMH(SDRAM_DQMH),
+	.SDRAM_DQ_O(SDRAM_DQ_O), .SDRAM_DQ_OE(SDRAM_DQ_OE), .SDRAM_DQ_I(SDRAM_DQ),
+	.HBlank(HBlank), .VBlank(VBlank), .HSync(HSync), .VSync(VSync), .R(R), .G(G), .B(B)
+);
+
+// ---- The SDRAM board ----
+reg         chip_clk = 0;
+reg  [18:0] chip_in = {19{1'b1}};     // {nCS, nRAS, nCAS, nWE, BA, A}
+reg  [15:0] chip_dq_i = 0, chip_dq_back = 0;
+reg         host_oe = 0, chip_oe_back = 0;
+wire [15:0] chip0_dq, chip1_dq;
+wire        chip0_oe, chip1_oe;
+wire [18:0] pins_out = {SDRAM_nCS, SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE, SDRAM_BA, SDRAM_A};
+wire [15:0] host_dq = SDRAM_DQ_OE ? SDRAM_DQ_O : 16'hZZZZ;
+
+always @(clk_mem)     chip_clk     <= #(D_CLK) ~clk_mem;
+always @(pins_out)    chip_in      <= #(D_OUT) pins_out;
+always @(host_dq)     chip_dq_i    <= #(D_OUT) host_dq;
+always @(SDRAM_DQ_OE) host_oe      <= #(D_OUT) SDRAM_DQ_OE;
+always @(chip0_dq or chip1_dq or chip0_oe)
+	chip_dq_back <= #(D_IN) chip0_oe ? chip0_dq : chip1_dq;
+always @(chip0_oe or chip1_oe) chip_oe_back <= #(D_IN) chip0_oe || chip1_oe;
+assign SDRAM_DQ = SDRAM_DQ_OE ? SDRAM_DQ_O : chip_oe_back ? chip_dq_back : 16'hZZZZ;
+
+integer bus_fights = 0;
+always @(chip0_oe or chip1_oe)
+	if (chip0_oe && chip1_oe) begin
+		bus_fights = bus_fights + 1;
+		$display("[BOARD] %.1f ns: both chips drive the bus", $realtime);
+	end
+
+sdram_chip chip0
+(
+	.clk(chip_clk), .cke(1'b1),
+	.cs_n(chip_in[18]), .ras_n(chip_in[17]), .cas_n(chip_in[16]), .we_n(chip_in[15]),
+	.ba(chip_in[14:13]), .a(chip_in[12:0]), .dqml(chip_in[11]), .dqmh(chip_in[12]),
+	.dq_i(chip_dq_i), .host_oe(host_oe), .dq_o(chip0_dq), .dq_oe(chip0_oe)
+);
+sdram_chip chip1
+(
+	.clk(chip_clk), .cke(1'b1),
+	.cs_n(!chip_in[18]), .ras_n(chip_in[17]), .cas_n(chip_in[16]), .we_n(chip_in[15]),
+	.ba(chip_in[14:13]), .a(chip_in[12:0]), .dqml(chip_in[11]), .dqmh(chip_in[12]),
+	.dq_i(chip_dq_i), .host_oe(host_oe), .dq_o(chip1_dq), .dq_oe(chip1_oe)
+);
+
+// ---- The DDR3 ----
+localparam longint WINDOW_BASE  = 64'h3000_0000 / 8;   // DDRAM_ADDR of the window's start
+localparam longint WINDOW_WORDS = (128 << 20) / 8;     // the first 128M
+localparam longint LOG_HEADER   = 64'h0FFF_0000 / 8;   // the log, a window word index
+localparam int     LOG_WORDS    = 'h10000 / 8;
+localparam int     READ_LATENCY = 20;
+
+reg [63:0] ddr [0:WINDOW_WORDS-1];
+reg [63:0] logm [0:LOG_WORDS-1];
+initial begin
+	for (longint i = 0; i < WINDOW_WORDS; i++) ddr[i] = 64'hDEAD_BEEF_DEAD_BEEF;
+	for (int i = 0; i < LOG_WORDS; i++) logm[i] = 0;
+end
+
+typedef struct { longint addr; int left; longint ready_at; } burst_t;
+burst_t reads[$];
+longint waddr = 0;
+int     wleft = 0;
+longint cycle = 0;
+int     outside = 0;
+bit     seen_running = 0;
+always @(posedge clk_sys) if (running) seen_running <= 1;
+
+function automatic longint widx(input longint ddram_addr, output bit is_log);
+	longint a;
+	a = ddram_addr - WINDOW_BASE;
+	is_log = 0;
+	if (a >= LOG_HEADER && a < LOG_HEADER + LOG_WORDS) begin is_log = 1; return a - LOG_HEADER; end
+	if (a < 0 || a >= WINDOW_WORDS) begin
+		// Before the CPU's first reset lands, its random state can ask for
+		// anything; after that, nothing should be outside
+		if (seen_running) begin
+			$display("[DDR3] access outside the model: word %h, cycle %0d", ddram_addr, cycle);
+			outside = outside + 1;
+		end
+		return 0;
+	end
+	return a;
+endfunction
+
+always @(posedge clk_sys) begin
+	bit l;
+	longint i;
+	cycle <= cycle + 1;
+	// What the core asked of the DDR3 at this edge
+	if (!DDRAM_BUSY) begin
+		if (DDRAM_RD) reads.push_back('{DDRAM_ADDR, DDRAM_BURSTCNT, cycle + READ_LATENCY});
+		if (DDRAM_WE) begin
+			// A beat with no bytes enabled writes nothing, wherever it is
+			// (skinkmax_ddr ends a burst cut off by a CPU reset that way)
+			longint a;
+			reg [63:0] w;
+			a = wleft == 0 ? longint'(DDRAM_ADDR) : waddr;
+			if (DDRAM_BE != 0) begin
+				i = widx(a, l);
+				w = l ? logm[i] : ddr[i];
+				for (int k = 0; k < 8; k++) if (DDRAM_BE[k]) w[8*k +: 8] = DDRAM_DIN[8*k +: 8];
+				if (l) logm[i] = w; else ddr[i] = w;
+			end
+			if (wleft == 0) wleft = DDRAM_BURSTCNT;
+			waddr = a + 1;
+			wleft = wleft - 1;
+		end
+	end
+	// Its answers for the next cycle
+	DDRAM_BUSY <= $urandom % 3 == 0;
+	DDRAM_DOUT_READY <= 0;
+	if (reads.size() != 0 && reads[0].ready_at <= cycle) begin
+		i = widx(reads[0].addr, l);
+		DDRAM_DOUT <= l ? logm[i] : ddr[i];
+		DDRAM_DOUT_READY <= 1;
+		reads[0].addr = reads[0].addr + 1;
+		reads[0].left = reads[0].left - 1;
+		if (reads[0].left == 0) void'(reads.pop_front());
+	end
+end
+
+// ---- The loader, and Main's reset ----
+string  rom, frames_dir;
+longint max_cycles;
+byte    prog [$];
+longint sent = 0, loaded_at = 0;
+int     phase = 0;     // 0 waiting, 1 sending, 2 done
+
+initial begin
+	int f, c;
+	if (!$value$plusargs("rom=%s", rom)) rom = "sw/bringup/build-sim/boot1.rom";
+	if (!$value$plusargs("frames=%s", frames_dir)) frames_dir = "sim/frames";
+	if (!$value$plusargs("cycles=%d", max_cycles)) max_cycles = 400_000_000;
+	f = $fopen(rom, "rb");
+	if (f == 0) begin $display("can't open %s", rom); $finish; end
+	while ((c = $fgetc(f)) != -1) prog.push_back(byte'(c));
+	$fclose(f);
+end
+
+always @(posedge clk_sys) begin
+	ioctl_wr <= 0;
+	if (phase == 0 && cycle == 100) begin phase <= 1; ioctl_download <= 1; end
+	if (phase == 1 && cycle % 4 == 0 && !ioctl_wait) begin
+		if (sent < prog.size()) begin
+			ioctl_wr   <= 1;
+			ioctl_addr <= 27'(sent);
+			ioctl_dout <= prog[sent];
+			sent <= sent + 1;
+		end else begin
+			ioctl_download <= 0;
+			phase <= 2;
+			loaded_at <= cycle;
+			$display("loaded %0d bytes by cycle %0d", sent, cycle);
+		end
+	end
+	reset <= !(phase == 2 && cycle > loaded_at + 50);
+	if (cycle >= max_cycles) begin
+		$display("stopped at cycle %0d", cycle);
+		finish();
+	end
+end
+
+// ---- The log ----
+longint logged = 0;
+string  tail = "";
+always @(posedge clk_sys) begin
+	while (logged < logm[0] && logged < 'hFFF8) begin
+		longint i;
+		byte ch;
+		i  = 8 + logged;
+		ch = byte'(logm[i / 8] >> (8 * (i % 8)));
+		$write("%c", ch);
+		tail = {tail, string'(ch)};
+		if (tail.len() > 6) tail = tail.substr(tail.len() - 6, tail.len() - 1);
+		logged = logged + 1;
+	end
+	$fflush();
+	if (tail == "Done.\n") finish();
+end
+
+// ---- The screen ----
+reg [23:0] frame [0:640*480-1];
+reg [23:0] last  [0:640*480-1];
+int x = 0, y = 0, nframes = 0, ndumped = 0, bad_frames = 0;
+reg was_vblank = 0, was_hblank = 0;
+initial for (int i = 0; i < 640*480; i++) last[i] = 24'hFFFFFF;
+
+always @(posedge clk_vid) begin
+	if (!HBlank && !VBlank) begin
+		if (x < 640 && y < 480) frame[y * 640 + x] = {R, G, B};
+		x = x + 1;
+	end
+	if (HBlank && !was_hblank && !VBlank) begin
+		if (x != 640 && nframes > 0) bad_line(x);
+		x = 0;
+		y = y + 1;
+	end
+	if (VBlank && !was_vblank) begin
+		if (y != 480) begin
+			if (nframes > 0) begin bad_frames = bad_frames + 1; $display("[SCREEN] frame %0d has %0d lines", nframes, y); end
+		end else begin
+			bit same;
+			same = 1;
+			for (int i = 0; i < 640*480; i++) if (frame[i] != last[i]) begin same = 0; break; end
+			if (!same) dump();
+		end
+		nframes = nframes + 1;
+		x = 0;
+		y = 0;
+	end
+	was_vblank = VBlank;
+	was_hblank = HBlank;
+end
+
+task bad_line(input int n);
+	bad_frames = bad_frames + 1;
+	$display("[SCREEN] frame %0d line %0d has %0d pixels", nframes, y, n);
+endtask
+
+task dump;
+	int f;
+	string name;
+	name = $sformatf("%s/frame_%03d.ppm", frames_dir, ndumped);
+	f = $fopen(name, "wb");
+	$fwrite(f, "P6\n640 480\n255\n");
+	for (int i = 0; i < 640*480; i++) begin
+		$fwrite(f, "%c%c%c", frame[i][23:16], frame[i][15:8], frame[i][7:0]);
+		last[i] = frame[i];
+	end
+	$fclose(f);
+	$display("[SCREEN] frame %0d (cycle %0d) written to %s", nframes, cycle, name);
+	ndumped = ndumped + 1;
+endtask
+
+// ---- The end ----
+task finish;
+	int errs;
+	errs = chip0.errors + chip1.errors + bus_fights + bad_frames + outside;
+	$display("SDRAM: chip 0 %0d errors, %0d refreshes, %0d activates; chip 1 %0d errors, %0d refreshes, %0d activates",
+	         chip0.errors, chip0.refreshes, chip0.acts, chip1.errors, chip1.refreshes, chip1.acts);
+	$display("screen: %0d frames, %0d written, %0d bad", nframes, ndumped, bad_frames);
+	$display("%s at cycle %0d", errs == 0 ? "PASS" : "FAIL", cycle);
+	$finish;
+endtask
+
+always @(posedge clk_sys)
+	if (chip0.errors + chip1.errors + bus_fights != 0) finish();
+
+endmodule

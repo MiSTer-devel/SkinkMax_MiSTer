@@ -1,23 +1,46 @@
 #!/bin/sh
-# Builds the Verilator model of skinkmax_soc (once) and runs a program on it.
-#   sim/run.sh [program.rom] [cycle limit]
+# Builds the Verilator model of skinkmax_soc and its surroundings
+# (sim/tb_soc.sv) once, and runs a program on it.
+#   sim/run.sh [program.rom] [clk_sys cycle limit]
 # The default program is the bring-up's simulation build (make SIM=1 in
-# sw/bringup).
-# TRACE_IO=1 builds a separate model that prints every uncached access.
+# sw/bringup). Frames go to sim/frames.
+#
+#   TRACE_IO=1   a separate model that prints every uncached access
+#   DELAYS=fast  the SDRAM board's delays at the short end of the window the
+#   DELAYS=slow  controller's read timing allows (skinkmax_sdram.sv), each a
+#                model of its own; the default is in between
+#   SEED=n       repeat a run's random start (it's printed)
+#
+# Needs Verilator 5 with --timing: YosysHQ's OSS CAD Suite in ~/oss-cad-suite,
+# or VERILATOR=.
 set -e
 cd "$(dirname "$0")/.."
+V=${VERILATOR:-$HOME/oss-cad-suite/bin/verilator}
 OBJ=sim/obj_dir
 DEFS=
-if [ -n "$TRACE_IO" ]; then OBJ=sim/obj_dir_trace; DEFS=+define+SKINKMAX_TRACE_IO; fi
-if [ ! -x $OBJ/Vskinkmax_soc ] || [ -n "$(find rtl sim/tb_soc.cpp -newer $OBJ/Vskinkmax_soc -name '*.*v' -o -newer $OBJ/Vskinkmax_soc -name '*.cpp')" ]; then
-	verilator --cc --exe --build -j 8 -O3 -Wno-fatal -Wno-WIDTH -Wno-MULTIDRIVEN \
+case "$DELAYS" in
+	"") ;;
+	fast) OBJ=$OBJ-fast; DEFS="-GD_CLK=1.5 -GD_OUT=1.5 -GD_IN=0.5" ;;
+	slow) OBJ=$OBJ-slow; DEFS="-GD_CLK=5.0 -GD_OUT=5.0 -GD_IN=1.8" ;;
+	*) echo "DELAYS: fast or slow" >&2; exit 1 ;;
+esac
+if [ -n "$TRACE_IO" ]; then OBJ=$OBJ-trace; DEFS="$DEFS +define+SKINKMAX_TRACE_IO"; fi
+SRC="rtl/vexii/VexiiRiscv.v rtl/skinkmax_cdc.sv rtl/skinkmax_clint.sv rtl/skinkmax_io.sv
+	rtl/skinkmax_ddr.sv rtl/skinkmax_sdram.sv rtl/skinkmax_video.sv rtl/skinkmax_soc.sv
+	sim/sdram_chip.sv sim/tb_soc.sv"
+if [ ! -x $OBJ/Vtb_soc ] || [ -n "$(find $SRC -newer $OBJ/Vtb_soc)" ]; then
+	mkdir -p $OBJ
+	# shellcheck disable=SC2086
+	$V --binary --timing -j 8 -O3 -Wno-fatal -Wno-lint -Wno-style \
 		--x-assign unique --x-initial unique \
-		--top-module skinkmax_soc --Mdir $OBJ $DEFS \
-		rtl/vexii/VexiiRiscv.v rtl/skinkmax_clint.sv rtl/skinkmax_io.sv \
-		rtl/skinkmax_ddr.sv rtl/skinkmax_soc.sv "$PWD/sim/tb_soc.cpp" >sim/build.log 2>&1 ||
-		{ tail -30 sim/build.log; exit 1; }
+		--top-module tb_soc --Mdir $OBJ -o Vtb_soc $DEFS $SRC >$OBJ/build.log 2>&1 ||
+		{ tail -30 $OBJ/build.log; exit 1; }
 fi
+mkdir -p sim/frames
+rm -f sim/frames/frame_*.ppm
+ROM=${1:-sw/bringup/build-sim/boot1.rom}
+CYCLES=${2:-400000000}
 # Registers start at random values, a different set each run (SEED=n repeats one)
 SEED=${SEED:-$(( $(od -An -N2 -tu2 /dev/urandom) + 1 ))}
 echo "seed $SEED" >&2
-exec $OBJ/Vskinkmax_soc +verilator+rand+reset+2 +verilator+seed+$SEED "$@"
+exec $OBJ/Vtb_soc +verilator+rand+reset+2 +verilator+seed+$SEED +rom="$ROM" +cycles="$CYCLES" +frames=sim/frames

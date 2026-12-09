@@ -38,8 +38,7 @@ c5_pin_model_dump.txt
 *_netlist
 *.cdf
 **/.DS_Store
-sw/bringup/build/
-sw/bringup/build-sim/
-sim/obj_dir/
-sim/obj_dir_trace/
-sim/build.log
+sw/*/build/
+sw/*/build-sim/
+sim/obj_dir*/
+sim/frames/
