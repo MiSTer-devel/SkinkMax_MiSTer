@@ -119,7 +119,7 @@ sdram_chip chip1
 
 // ---- The DDR3 ----
 localparam longint WINDOW_BASE  = 64'h3000_0000 / 8;   // DDRAM_ADDR of the window's start
-localparam longint WINDOW_WORDS = (128 << 20) / 8;     // the first 128M
+localparam longint WINDOW_WORDS = (256 << 20) / 8;     // all of it, 256M
 localparam longint LOG_HEADER   = 64'h0FFF_0000 / 8;   // the log, a window word index
 localparam int     LOG_WORDS    = 'h10000 / 8;
 localparam int     READ_LATENCY = 20;
