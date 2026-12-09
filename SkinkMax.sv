@@ -35,9 +35,7 @@ assign HDMI_FREEZE = 0;
 assign HDMI_BLACKOUT = 0;
 assign HDMI_BOB_DEINT = 0;
 
-assign AUDIO_S = 0;
-assign AUDIO_L = 0;
-assign AUDIO_R = 0;
+assign AUDIO_S = 1;
 assign AUDIO_MIX = 0;
 
 assign LED_DISK = 0;
@@ -59,6 +57,8 @@ localparam CONF_STR = {
 	"-;",
 	"F1,BIN,Load program;",
 	"-;",
+	"J1,A,B,X,Y,L,R,Select,Start;",
+	"jn,A,B,X,Y,L,R,Select,Start;",
 	"T[0],Reset;",
 	"R[0],Reset and close OSD;",
 	"v,0;", // [optional] config version 0-99. 
@@ -76,7 +76,18 @@ wire [26:0] ioctl_addr;
 wire  [7:0] ioctl_dout;
 wire        ioctl_wait;
 
-hps_io #(.CONF_STR(CONF_STR)) hps_io
+wire [32:0] timestamp;
+wire        kbd_clk_in, kbd_dat_in, kbd_clk_out, kbd_dat_out;
+wire [24:0] ps2_mouse;
+wire [15:0] ps2_mouse_ext;
+wire [31:0] joystick [6];
+wire [15:0] analog_l [6];
+wire [15:0] analog_r [6];
+
+// The keyboard is MiSTer's emulated PS/2 one, on wires, with commands from
+// the core passed on (PS2WE), so atkbd talks to it as to a real one. Its
+// clock: 70 MHz / (2 (2500 + 1)), 14 kHz, inside PS/2's 10 to 16.7 kHz.
+hps_io #(.CONF_STR(CONF_STR), .PS2DIV(2500), .PS2WE(1)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
@@ -85,6 +96,39 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.buttons(buttons),
 	.status(status),
+
+	.TIMESTAMP(timestamp),
+
+	// hps_io's names are its own end's: its clk_out is the keyboard's
+	.ps2_kbd_clk_out(kbd_clk_in),
+	.ps2_kbd_data_out(kbd_dat_in),
+	.ps2_kbd_clk_in(kbd_clk_out),
+	.ps2_kbd_data_in(kbd_dat_out),
+	.ps2_kbd_led_status(3'd0),
+	.ps2_kbd_led_use(3'd0),
+	.ps2_mouse_clk_in(1'b1),
+	.ps2_mouse_data_in(1'b1),
+	.ps2_mouse(ps2_mouse),
+	.ps2_mouse_ext(ps2_mouse_ext),
+
+	.joystick_0(joystick[0]),
+	.joystick_1(joystick[1]),
+	.joystick_2(joystick[2]),
+	.joystick_3(joystick[3]),
+	.joystick_4(joystick[4]),
+	.joystick_5(joystick[5]),
+	.joystick_l_analog_0(analog_l[0]),
+	.joystick_l_analog_1(analog_l[1]),
+	.joystick_l_analog_2(analog_l[2]),
+	.joystick_l_analog_3(analog_l[3]),
+	.joystick_l_analog_4(analog_l[4]),
+	.joystick_l_analog_5(analog_l[5]),
+	.joystick_r_analog_0(analog_r[0]),
+	.joystick_r_analog_1(analog_r[1]),
+	.joystick_r_analog_2(analog_r[2]),
+	.joystick_r_analog_3(analog_r[3]),
+	.joystick_r_analog_4(analog_r[4]),
+	.joystick_r_analog_5(analog_r[5]),
 
 	.ioctl_download(ioctl_download),
 	.ioctl_wr(ioctl_wr),
@@ -161,6 +205,20 @@ skinkmax_soc #(.CLK_HZ(CLK_HZ)) soc
 	.SD_MOSI(SD_MOSI),
 	.SD_CS(SD_CS),
 	.SD_MISO(SD_MISO),
+
+	.timestamp(timestamp),
+	.kbd_clk_in(kbd_clk_in),
+	.kbd_dat_in(kbd_dat_in),
+	.kbd_clk_out(kbd_clk_out),
+	.kbd_dat_out(kbd_dat_out),
+	.ps2_mouse(ps2_mouse),
+	.ps2_mouse_ext(ps2_mouse_ext),
+	.joystick(joystick),
+	.analog_l(analog_l),
+	.analog_r(analog_r),
+
+	.audio_l(AUDIO_L),
+	.audio_r(AUDIO_R),
 
 	.HBlank(HBlank),
 	.VBlank(VBlank),

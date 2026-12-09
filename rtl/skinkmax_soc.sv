@@ -1,8 +1,9 @@
 // Skink Max: the CPU and everything it reaches.
 //
-// Bring-up steps 1 to 4 (docs/skink-max.md): VexiiRiscv, the DDR3 as RAM
+// Bring-up steps 1 to 5 (docs/skink-max.md): VexiiRiscv, the DDR3 as RAM
 // at 0x80000000, the CLINT and PLIC, the log, the framebuffer in the SDRAM
-// at 0x60000000, and the card in the I/O board's slot over SPI. There's no
+// at 0x60000000, the card in the I/O board's slot over SPI, the clock, the
+// keyboard, the mouse and pads, and the sound. There's no
 // boot ROM yet: MiSTer's loader sends the program (boot1.rom, or the OSD's
 // "Load program") into the bottom of RAM, and the CPU starts there once
 // it's in. Until a program has arrived the CPU is held
@@ -58,6 +59,22 @@ module skinkmax_soc
 	output            SD_MOSI,
 	output            SD_CS,
 	input             SD_MISO,
+
+	// MiSTer's time, keyboard, mouse and pads (hps_io)
+	input      [32:0] timestamp,
+	input             kbd_clk_in,
+	input             kbd_dat_in,
+	output            kbd_clk_out,
+	output            kbd_dat_out,
+	input      [24:0] ps2_mouse,
+	input      [15:0] ps2_mouse_ext,
+	input      [31:0] joystick [6],
+	input      [15:0] analog_l [6],
+	input      [15:0] analog_r [6],
+
+	// The sound, signed
+	output     [15:0] audio_l,
+	output     [15:0] audio_r,
 
 	// The picture, clk_vid's
 	output            HBlank,
@@ -194,6 +211,9 @@ wire        video_sel, video_error;
 wire        spi_sel, spi_error, spi_irq;
 wire [10:0] spi_offset;
 wire [63:0] spi_rdata;
+wire        dev_sel, dev_error;
+wire [14:0] dev_offset;
+wire [63:0] dev_rdata;
 wire [11:0] video_offset;
 wire [63:0] video_rdata;
 wire        sd_push, sd_full, sd_done, sd_rsp_empty, sd_rsp_pop;
@@ -228,6 +248,10 @@ skinkmax_io #(.TIMEBASE_HZ(CLK_HZ)) io
 	.spi_offset(spi_offset),
 	.spi_rdata(spi_rdata),
 	.spi_error(spi_error),
+	.dev_sel(dev_sel),
+	.dev_offset(dev_offset),
+	.dev_rdata(dev_rdata),
+	.dev_error(dev_error),
 	.video_sel(video_sel),
 	.video_offset(video_offset),
 	.video_rdata(video_rdata),
@@ -362,9 +386,95 @@ skinkmax_sdram sdram
 assign {SDRAM_DQMH, SDRAM_DQML} = sd_dqm;
 
 // Device interrupts, the PLIC's sources: 1 the video's vblank, 2 the card's
-// SPI controller
-wire video_irq;
-assign irq = {29'd0, spi_irq, video_irq};
+// SPI controller, 3 the clock's alarm, 4 the keyboard, 5 the mouse and
+// pads, 6 the sound
+wire video_irq, rtc_irq, kbd_irq, input_irq, sound_irq;
+assign irq = {25'd0, sound_irq, input_irq, kbd_irq, rtc_irq, spi_irq, video_irq};
+
+// ---- The devices on the dev port, a 4K page each ----
+
+localparam [2:0] PAGE_RTC = 3, PAGE_KBD = 4, PAGE_INPUT = 5, PAGE_SOUND = 6;
+wire [2:0] page = dev_offset[14:12];
+reg  [2:0] page_was;
+always @(posedge clk) if (dev_sel) page_was <= page;
+
+wire [63:0] rtc_rdata, kbd_rdata, input_rdata, sound_rdata;
+wire        rtc_error, kbd_error, input_error, sound_error;
+assign dev_rdata = page_was == PAGE_RTC ? rtc_rdata : page_was == PAGE_KBD ? kbd_rdata
+                 : page_was == PAGE_INPUT ? input_rdata : sound_rdata;
+// Page 7 has nothing in it
+reg dev_none;
+always @(posedge clk) dev_none <= dev_sel && page == 3'd7;
+assign dev_error = dev_none || (page_was == PAGE_RTC ? rtc_error : page_was == PAGE_KBD ? kbd_error
+                 : page_was == PAGE_INPUT ? input_error : page_was == PAGE_SOUND ? sound_error : 1'b0);
+
+skinkmax_rtc #(.CLK_HZ(CLK_HZ)) rtc
+(
+	.clk(clk),
+	.reset(cpu_reset),
+	.sel(dev_sel && page == PAGE_RTC),
+	.write(io_cmd_write),
+	.offset(dev_offset[4:0]),
+	.wdata(io_cmd_data),
+	.mask(io_cmd_mask),
+	.rdata(rtc_rdata),
+	.rerror(rtc_error),
+	.irq(rtc_irq),
+	.timestamp(timestamp)
+);
+
+skinkmax_ps2 #(.CLK_HZ(CLK_HZ[31:0])) kbd
+(
+	.clk(clk),
+	.reset(cpu_reset),
+	.sel(dev_sel && page == PAGE_KBD),
+	.write(io_cmd_write),
+	.offset(dev_offset[2:0]),
+	.wdata(io_cmd_data),
+	.mask(io_cmd_mask),
+	.rdata(kbd_rdata),
+	.rerror(kbd_error),
+	.irq(kbd_irq),
+	.kbd_clk_in(kbd_clk_in),
+	.kbd_dat_in(kbd_dat_in),
+	.clk_out(kbd_clk_out),
+	.dat_out(kbd_dat_out)
+);
+
+skinkmax_input input_
+(
+	.clk(clk),
+	.reset(cpu_reset),
+	.sel(dev_sel && page == PAGE_INPUT),
+	.write(io_cmd_write),
+	.offset(dev_offset[6:0]),
+	.wdata(io_cmd_data),
+	.mask(io_cmd_mask),
+	.rdata(input_rdata),
+	.rerror(input_error),
+	.irq(input_irq),
+	.ps2_mouse(ps2_mouse),
+	.ps2_mouse_ext(ps2_mouse_ext),
+	.joystick(joystick),
+	.analog_l(analog_l),
+	.analog_r(analog_r)
+);
+
+skinkmax_sound #(.CLK_HZ(CLK_HZ[31:0])) sound
+(
+	.clk(clk),
+	.reset(cpu_reset),
+	.sel(dev_sel && page == PAGE_SOUND),
+	.write(io_cmd_write),
+	.offset(dev_offset[5:0]),
+	.wdata(io_cmd_data),
+	.mask(io_cmd_mask),
+	.rdata(sound_rdata),
+	.rerror(sound_error),
+	.irq(sound_irq),
+	.left(audio_l),
+	.right(audio_r)
+);
 
 // ---- The card ----
 

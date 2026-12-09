@@ -8,5 +8,9 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_ddr.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_sdram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_soc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_video.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_rtc.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_ps2.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_input.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_sound.sv
 set_global_assignment -name SDC_FILE SkinkMax.sdc
 set_global_assignment -name SYSTEMVERILOG_FILE SkinkMax.sv
