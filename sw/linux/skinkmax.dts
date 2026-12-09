@@ -136,6 +136,14 @@
 			snps,uart-16550-compatible;
 		};
 
+		// The OPL3 (rtl/skinkmax_opl3.sv), skinkmax_opl3.c: the chip's
+		// four ports, a byte each; its timers' interrupt
+		opl3@1000a000 {
+			compatible = "skinkmax,opl3";
+			reg = <0x0 0x1000a000 0x0 0x1000>;
+			interrupts-extended = <&plic 8>;
+		};
+
 		// The video (rtl/skinkmax_video.sv), skinkmax_fb.c: its
 		// registers, and the SDRAM, all video memory, which OpenSBI's
 		// console (sw/opensbi/skinkmax/console.c) left showing 640x480
