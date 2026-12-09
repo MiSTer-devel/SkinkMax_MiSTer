@@ -143,6 +143,17 @@ ZLIB_SHA     := 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
 MANDOC_VER   := 1.14.6
 MANDOC_URL   := https://mandoc.bsd.lv/snapshots/mandoc-$(MANDOC_VER).tar.gz
 MANDOC_SHA   := 8bf0d570f01e70a6e124884088870cbed7537f36328d512909eb10cd53179d9c
+# ALSA's library, utilities and tools, each signed by the ALSA Release
+# Team's key, F04DF50737AC1A884C4B3D718380596DA6E59C91
+ALSA_LIB_VER   := 1.2.16.1
+ALSA_LIB_URL   := https://www.alsa-project.org/files/pub/lib/alsa-lib-$(ALSA_LIB_VER).tar.bz2
+ALSA_LIB_SHA   := f740db7f488255944ffd4428416ee3390a96742856916433df468c281436480e
+ALSA_UTILS_VER := 1.2.16
+ALSA_UTILS_URL := https://www.alsa-project.org/files/pub/utils/alsa-utils-$(ALSA_UTILS_VER).tar.bz2
+ALSA_UTILS_SHA := 092399d5e8749a1d5e188e393157521cec4b75693b60ebb79bbce728cff2232c
+ALSA_TOOLS_VER := 1.2.15
+ALSA_TOOLS_URL := https://www.alsa-project.org/files/pub/tools/alsa-tools-$(ALSA_TOOLS_VER).tar.bz2
+ALSA_TOOLS_SHA := 800498d35233672ef67f4bf74cc6e1d37e1fe70c0540e2d2e062f2319e7b5df7
 PPP_URL      := https://github.com/ppp-project/ppp.git
 PPP_COMMIT   := 4dc474cacfa045d1ee1b10c388d8c864e3ed3b30
 
@@ -251,7 +262,7 @@ $(B)/dl/sudo-$(SUDO_VER).tar.gz:
 	echo "$(SUDO_SHA)  $@.part" | sha256sum -c --quiet
 	mv $@.part $@
 
-# bash, less, nano, zlib and mandoc: $(1) the name, $(2) its variables' prefix,
+# bash, less, nano, zlib, mandoc and ALSA's: $(1) the name, $(2) its variables' prefix,
 # $(3) the file's suffix
 define tarball
 $(B)/dl/$(1)-$$($(2)_VER).$(3):
@@ -265,6 +276,9 @@ $(eval $(call tarball,less,LESS,tar.gz))
 $(eval $(call tarball,nano,NANO,tar.xz))
 $(eval $(call tarball,zlib,ZLIB,tar.gz))
 $(eval $(call tarball,mandoc,MANDOC,tar.gz))
+$(eval $(call tarball,alsa-lib,ALSA_LIB,tar.bz2))
+$(eval $(call tarball,alsa-utils,ALSA_UTILS,tar.bz2))
+$(eval $(call tarball,alsa-tools,ALSA_TOOLS,tar.bz2))
 
 # compiler-rt, and the CMake modules it shares with the rest of LLVM
 $(B)/%-$(LLVM_VER).src.tar.xz:
@@ -582,6 +596,53 @@ $(B)/vim-root/usr/bin/vim: $(B)/vim/.cloned $(MR)/usr/lib/libncursesw.so
 	$(MAKE) -C $(B)/vim/src -j$(JOBS) >/dev/null
 	$(MAKE) -C $(B)/vim/src install DESTDIR=$(B)/vim-root STRIP=llvm-strip$(LLVM_SUFFIX) >/dev/null
 
+# ALSA's library, into the sysroot for programs to build with, and into
+# build/alsa-lib-root for the card: no Python, and no topology library,
+# which is for loading DSP firmware's descriptions
+$(MR)/usr/lib/libasound.so: $(B)/dl/alsa-lib-$(ALSA_LIB_VER).tar.bz2 $(LIBC)
+	rm -rf $(B)/alsa-lib-$(ALSA_LIB_VER) $(B)/alsa-lib-build $(B)/alsa-lib-root
+	tar -C $(B) -xf $<
+	mkdir -p $(B)/alsa-lib-build
+	cd $(B)/alsa-lib-build && $(B)/alsa-lib-$(ALSA_LIB_VER)/configure --host=riscv64-linux-musl \
+		--prefix=/usr --disable-python --disable-topology --disable-static \
+		CC="$(UCCL)" CFLAGS=-O2 >/dev/null
+	$(MAKE) -C $(B)/alsa-lib-build -j$(JOBS) >/dev/null
+	$(MAKE) -C $(B)/alsa-lib-build install DESTDIR=$(B)/alsa-lib-root >/dev/null
+	$(MAKE) -C $(B)/alsa-lib-build install DESTDIR=$(MR) >/dev/null
+	rm -f $(MR)/usr/lib/libasound.la
+	touch $@
+
+# ALSA's utilities (aplay, amixer, alsamixer, aplaymidi, aconnect, alsactl
+# and the rest), alsamixer on ncurses; no NLS, no alsaconf (ISA cards'),
+# alsabat or NHLT (Intel's ACPI tables); their manual pages are the ones
+# in the release, not made again; into build/alsa-utils-root
+$(B)/alsa-utils-root/usr/bin/aplay: $(B)/dl/alsa-utils-$(ALSA_UTILS_VER).tar.bz2 \
+    $(MR)/usr/lib/libasound.so $(MR)/usr/lib/libncursesw.so
+	rm -rf $(B)/alsa-utils-$(ALSA_UTILS_VER) $(B)/alsa-utils-build $(B)/alsa-utils-root
+	tar -C $(B) -xf $<
+	mkdir -p $(B)/alsa-utils-build
+	cd $(B)/alsa-utils-build && PKG_CONFIG_LIBDIR=$(MR)/usr/lib/pkgconfig PKG_CONFIG_SYSROOT_DIR=$(MR) \
+		$(B)/alsa-utils-$(ALSA_UTILS_VER)/configure --host=riscv64-linux-musl --prefix=/usr \
+		--sysconfdir=/etc --disable-nls --disable-alsaconf --disable-bat --disable-nhlt \
+		--disable-xmlto --disable-rst2man --disable-alsatest --with-curses=ncursesw \
+		--with-udev-rules-dir=/usr/lib/udev/rules.d CC="$(UCCL)" CFLAGS=-O2 >/dev/null
+	$(MAKE) -C $(B)/alsa-utils-build -j$(JOBS) >/dev/null
+	$(MAKE) -C $(B)/alsa-utils-build install DESTDIR=$(B)/alsa-utils-root >/dev/null
+
+# ALSA's tools: sbiload, which loads FM instruments into an OPL3's synth
+# port, with its instrument files; the others are for other cards'
+# hardware, or need GTK or FLTK. Into build/alsa-tools-root
+$(B)/alsa-tools-root/usr/bin/sbiload: $(B)/dl/alsa-tools-$(ALSA_TOOLS_VER).tar.bz2 \
+    $(MR)/usr/lib/libasound.so
+	rm -rf $(B)/alsa-tools-$(ALSA_TOOLS_VER) $(B)/sbiload-build $(B)/alsa-tools-root
+	tar -C $(B) -xf $<
+	mkdir -p $(B)/sbiload-build
+	cd $(B)/sbiload-build && PKG_CONFIG_LIBDIR=$(MR)/usr/lib/pkgconfig PKG_CONFIG_SYSROOT_DIR=$(MR) \
+		$(B)/alsa-tools-$(ALSA_TOOLS_VER)/seq/sbiload/configure --host=riscv64-linux-musl \
+		--prefix=/usr CC="$(UCCL)" CFLAGS=-O2 >/dev/null
+	$(MAKE) -C $(B)/sbiload-build -j$(JOBS) >/dev/null
+	$(MAKE) -C $(B)/sbiload-build install DESTDIR=$(B)/alsa-tools-root >/dev/null
+
 # pppd's connect program for the link to the MiSTer (pppfresh.c)
 $(B)/pppfresh: pppfresh.c $(LIBC)
 	$(UCC) -O2 -Wall -Wextra $(ULDFLAGS) -s $< -o $@
@@ -600,6 +661,7 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
     $(B)/iproute2-root/sbin/ip $(B)/openssh-root/usr/sbin/sshd $(B)/shadow-root/usr/sbin/useradd \
     $(B)/sudo-root/usr/bin/sudo $(B)/vim-root/usr/bin/vim $(B)/nano-root/usr/bin/nano \
     $(B)/less-root/usr/bin/less $(B)/mandoc-root/usr/bin/man $(B)/bash-build/bash \
+    $(B)/alsa-utils-root/usr/bin/aplay $(B)/alsa-tools-root/usr/bin/sbiload \
     $(B)/bootlog $(LIBC) $(ROOT_FILES)
 	rm -rf $(B)/root
 	mkdir -p $(B)/root
@@ -675,6 +737,16 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
 	llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/nano $(B)/root/usr/bin/less $(B)/root/usr/libexec/lessecho \
 		$(B)/root/usr/bin/xxd
 	llvm-strip$(LLVM_SUFFIX) --strip-unneeded $(B)/root/usr/lib/libz.so.$(ZLIB_VER)
+	@# ALSA: its library and configuration; the utilities, less the udev
+	@# rule (there's no udev); sbiload and its instruments
+	cp -P $(B)/alsa-lib-root/usr/lib/libasound.so.* $(B)/root/usr/lib/
+	cp -R $(B)/alsa-lib-root/usr/share/alsa $(B)/root/usr/share/
+	llvm-strip$(LLVM_SUFFIX) --strip-unneeded $(B)/root/usr/lib/libasound.so.2.*
+	cp -R $(B)/alsa-utils-root/usr/bin $(B)/alsa-utils-root/usr/sbin $(B)/alsa-utils-root/usr/share \
+		$(B)/root/usr/
+	cp -R $(B)/alsa-tools-root/usr/. $(B)/root/usr/
+	cd $(B)/alsa-utils-root/usr && llvm-strip$(LLVM_SUFFIX) $$(find bin sbin -type f ! -name '*.sh' \
+		| sed 's|^|$(B)/root/usr/|') $(B)/root/usr/bin/sbiload
 	cp $(LIBC) $(B)/root/usr/lib/
 	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(B)/root/usr/lib/
 	@# ubase's su and passwd, set-user-ID root, as every system has them:
