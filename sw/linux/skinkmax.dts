@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Skink Max, as Linux sees it (docs/skink-max.md in cpu_emu). Built into
+// OpenSBI (FW_FDT_PATH), which adds its own fixups before the kernel gets it.
+
+/dts-v1/;
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	compatible = "skinkmax";
+	model = "Skink Max";
+
+	chosen {
+		bootargs = "earlycon=sbi console=tty0";
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <70000000>;	// mtime counts at the CPU's clock
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			reg = <0>;
+			compatible = "riscv";
+			status = "okay";
+			riscv,isa-base = "rv64i";
+			riscv,isa-extensions = "i", "m", "a", "f", "d", "c",
+					       "zicntr", "zicsr", "zifencei";
+			mmu-type = "riscv,sv39";
+
+			cpu0_intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				compatible = "riscv,cpu-intc";
+				interrupt-controller;
+			};
+		};
+	};
+
+	// The DDR3 window, less its last 64K: the bring-up log
+	// (rtl/skinkmax_io.sv), which the ARM side reads
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x0 0x0fff0000>;
+	};
+
+	soc {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		compatible = "simple-bus";
+		ranges;
+
+		clint@2000000 {
+			compatible = "sifive,clint0", "riscv,clint0";
+			reg = <0x0 0x02000000 0x0 0x10000>;
+			interrupts-extended = <&cpu0_intc 3>, <&cpu0_intc 7>;
+		};
+
+		plic: interrupt-controller@c000000 {
+			compatible = "sifive,plic-1.0.0", "riscv,plic0";
+			reg = <0x0 0x0c000000 0x0 0x4000000>;
+			#address-cells = <0>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts-extended = <&cpu0_intc 11>, <&cpu0_intc 9>;
+			riscv,ndev = <31>;
+		};
+
+		// Set up by OpenSBI's console (sw/opensbi/skinkmax/console.c)
+		framebuffer@60000000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0x60000000 0x0 0x96000>;
+			width = <640>;
+			height = <480>;
+			stride = <1280>;
+			format = "r5g6b5";
+		};
+	};
+};
