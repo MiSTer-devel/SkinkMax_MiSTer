@@ -3,6 +3,8 @@
 //   0x0200_0000  the CLINT (skinkmax_clint)
 //   0x1000_0000  the log (write a byte)                    bring-up only
 //   0x1000_0008  the timebase: mtime's rate in Hz (read)   bring-up only
+//   0x1000_1000  the video registers (skinkmax_video)
+//   0x6000_0000  the SDRAM, 128 MB (skinkmax_sdram)
 //
 // The log: each byte written goes into a strip at the top of the DDR3
 // window, where the ARM side can read it while the core runs (see
@@ -11,8 +13,15 @@
 // 64K less the header; bytes past that are dropped. It's bring-up
 // scaffolding, so step 1 can show results before there's a screen.
 //
-// The bus carries one access at a time, answered the cycle after it's taken.
-// Data sits in its byte lanes of the 64-bit word, as the mask shows.
+// The bus carries one access at a time, answered the cycle after it's taken,
+// but for an SDRAM read, answered when its word comes back. Data sits in its
+// byte lanes of the 64-bit word, as the mask shows.
+//
+// The SDRAM's accesses go through a FIFO into its clock. A write is answered
+// as soon as it's in the FIFO, and the writes reach the SDRAM in order. A
+// read goes through the same FIFO, so it sees every write before it. A write
+// to the video registers waits until every SDRAM write before it is in the
+// SDRAM, so a picture drawn and then shown is all there when it's shown.
 
 module skinkmax_io
 #(
@@ -28,7 +37,7 @@ module skinkmax_io
 	input      [31:0] cmd_address,
 	input      [63:0] cmd_data,
 	input       [7:0] cmd_mask,
-	output reg        rsp_valid,
+	output reg        rsp_valid = 0,
 	output reg [63:0] rsp_data,
 	output reg        rsp_error,
 
@@ -37,11 +46,26 @@ module skinkmax_io
 	output            m_software,
 
 	// The log's writes into the DDR3 (see skinkmax_ddr)
-	output reg        log_req,
+	output reg        log_req = 0,
 	output reg [27:0] log_addr,
 	output reg [63:0] log_data,
 	output reg  [7:0] log_be,
-	input             log_done
+	input             log_done,
+
+	// The video registers (skinkmax_video)
+	output            video_sel,
+	output     [11:0] video_offset,
+	input      [63:0] video_rdata,
+	input             video_error,
+
+	// The SDRAM's FIFOs (skinkmax_afifo): accesses out, read data back
+	output            sd_push,
+	output     [96:0] sd_entry,     // {write, 64-bit word, data, mask}
+	input             sd_full,
+	input             sd_done,      // every access pushed has started
+	input             sd_rsp_empty,
+	input      [63:0] sd_rsp_data,
+	output            sd_rsp_pop
 );
 
 localparam [27:0] LOG_HEADER = 28'hFFF_0000;
@@ -52,14 +76,31 @@ localparam [15:0] LOG_MAX    = 16'hFFF8;
 wire is_clint = cmd_address[31:16] == 16'h0200;
 wire is_log   = cmd_address[31:3] == 29'h0200_0000;   // 0x1000_0000
 wire is_tb    = cmd_address[31:3] == 29'h0200_0001;   // 0x1000_0008
+wire is_video = cmd_address[31:12] == 20'h1000_1;
+wire is_sdram = cmd_address[31:27] == 5'b0110_0;      // 0x6000_0000-0x67FF_FFFF
 
 // The log takes a byte only when its last one is in the DDR3
 typedef enum logic [1:0] {L_IDLE, L_BYTE, L_HEADER} log_state_t;
-log_state_t lstate;
-reg [15:0] count;
+// Power-up values: the log mustn't ask for a write before the reset
+log_state_t lstate = L_IDLE;
+reg [15:0] count = 0;
 
-assign cmd_ready = !(is_log && cmd_write && lstate != L_IDLE);
+// An SDRAM read waiting for its word. Not reset: a read cut off by a reset
+// still has its word coming, and it's dropped (orphan).
+reg sd_wait = 0;
+reg sd_orphan = 0;
+
+assign cmd_ready = !(is_log && cmd_write && lstate != L_IDLE)
+                && !(is_sdram && sd_full)
+                && !(is_video && cmd_write && !sd_done)
+                && !sd_wait;
 wire take = cmd_valid && cmd_ready;
+
+assign video_sel    = take && is_video;
+assign video_offset = {cmd_address[11:3], 3'b000};
+assign sd_push      = take && is_sdram && !reset;
+assign sd_entry     = {cmd_write, cmd_address[26:3], cmd_data, cmd_mask};
+assign sd_rsp_pop   = sd_wait && !sd_rsp_empty;
 
 wire [63:0] clint_rdata;
 wire        clint_rerror;
@@ -79,19 +120,36 @@ skinkmax_clint clint
 	.m_software(m_software)
 );
 
-// The answer, a cycle after the access is taken
-reg was_clint;
+// The answer: a cycle after the access is taken, or the SDRAM's word
+localparam [1:0] FROM_OTHER = 2'd0, FROM_CLINT = 2'd1, FROM_VIDEO = 2'd2, FROM_SDRAM = 2'd3;
+reg  [1:0] from = FROM_OTHER;
 reg [63:0] other_rdata;
-reg other_error;
+reg        other_error;
 always @(posedge clk) begin
-	rsp_valid   <= take && !reset;
-	was_clint   <= is_clint;
+	rsp_valid   <= take && !reset && !(is_sdram && !cmd_write);
+	from        <= is_clint ? FROM_CLINT : is_video ? FROM_VIDEO : FROM_OTHER;
 	other_rdata <= is_tb ? TIMEBASE_HZ : 64'd0;
-	other_error <= !(is_clint || is_log || is_tb) || (is_tb && cmd_write);
+	other_error <= !(is_clint || is_log || is_tb || is_sdram) || (is_tb && cmd_write);
+
+	if (take && is_sdram && !cmd_write && !reset) sd_wait <= 1;
+	if (reset && sd_wait) sd_orphan <= 1;
+	if (sd_rsp_pop) begin
+		sd_wait   <= 0;
+		sd_orphan <= 0;
+		if (!sd_orphan && !reset) begin
+			rsp_valid   <= 1;
+			from        <= FROM_SDRAM;
+			other_rdata <= sd_rsp_data;
+			other_error <= 0;
+		end
+	end
 end
 always @* begin
-	rsp_data  = was_clint ? clint_rdata : other_rdata;
-	rsp_error = was_clint ? clint_rerror : other_error;
+	case (from)
+		FROM_CLINT: begin rsp_data = clint_rdata; rsp_error = clint_rerror; end
+		FROM_VIDEO: begin rsp_data = video_rdata; rsp_error = video_error;  end
+		default:    begin rsp_data = other_rdata; rsp_error = other_error;  end
+	endcase
 end
 
 `ifdef SKINKMAX_TRACE_IO

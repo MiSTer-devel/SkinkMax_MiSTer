@@ -27,7 +27,6 @@ assign ADC_BUS  = 'Z;
 assign USER_OUT = '1;
 assign {UART_RTS, UART_TXD, UART_DTR} = 0;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
-assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
 
 assign VGA_SL = 0;
 assign VGA_F1 = 0;
@@ -99,15 +98,17 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 // clk_sys: the CPU and everything on its buses, the DDR3 port included.
 // clk_vid: 640x480's pixel clock.
+// clk_mem: the SDRAM's, 116.67 MHz (skinkmax_sdram's TCK_PS).
 localparam CLK_HZ = 70_000_000;
 
-wire clk_sys, clk_vid;
+wire clk_sys, clk_vid, clk_mem;
 pll pll
 (
 	.refclk(CLK_50M),
 	.rst(0),
 	.outclk_0(clk_sys),
-	.outclk_1(clk_vid)
+	.outclk_1(clk_vid),
+	.outclk_2(clk_mem)
 );
 
 wire reset = RESET | status[0] | buttons[1];
@@ -115,10 +116,15 @@ wire reset = RESET | status[0] | buttons[1];
 //////////////////////////////////////////////////////////////////
 
 wire running;
+wire HBlank, VBlank, HSync, VSync;
+wire [15:0] sdram_dq_o;
+wire        sdram_dq_oe;
 
 skinkmax_soc #(.CLK_HZ(CLK_HZ)) soc
 (
 	.clk(clk_sys),
+	.clk_mem(clk_mem),
+	.clk_vid(clk_vid),
 	.reset(reset),
 
 	.ioctl_download(ioctl_download),
@@ -137,24 +143,58 @@ skinkmax_soc #(.CLK_HZ(CLK_HZ)) soc
 	.DDRAM_RD(DDRAM_RD),
 	.DDRAM_DIN(DDRAM_DIN),
 	.DDRAM_BE(DDRAM_BE),
-	.DDRAM_WE(DDRAM_WE)
+	.DDRAM_WE(DDRAM_WE),
+
+	.SDRAM_nCS(SDRAM_nCS),
+	.SDRAM_nRAS(SDRAM_nRAS),
+	.SDRAM_nCAS(SDRAM_nCAS),
+	.SDRAM_nWE(SDRAM_nWE),
+	.SDRAM_BA(SDRAM_BA),
+	.SDRAM_A(SDRAM_A),
+	.SDRAM_DQML(SDRAM_DQML),
+	.SDRAM_DQMH(SDRAM_DQMH),
+	.SDRAM_DQ_O(sdram_dq_o),
+	.SDRAM_DQ_OE(sdram_dq_oe),
+	.SDRAM_DQ_I(SDRAM_DQ),
+
+	.HBlank(HBlank),
+	.VBlank(VBlank),
+	.HSync(HSync),
+	.VSync(VSync),
+	.R(VGA_R),
+	.G(VGA_G),
+	.B(VGA_B)
 );
 
 assign DDRAM_CLK = clk_sys;
 
-wire HBlank, VBlank, HSync, VSync;
+assign SDRAM_DQ  = sdram_dq_oe ? sdram_dq_o : 16'hZZZZ;
+assign SDRAM_CKE = 1;
 
-skinkmax_video video
+// The chip's clock: clk_mem inverted, through a DDR output register
+altddio_out
+#(
+	.extend_oe_disable("OFF"),
+	.intended_device_family("Cyclone V"),
+	.invert_output("OFF"),
+	.lpm_hint("UNUSED"),
+	.lpm_type("altddio_out"),
+	.oe_reg("UNREGISTERED"),
+	.power_up_high("OFF"),
+	.width(1)
+)
+sdram_clk
 (
-	.clk(clk_vid),
-	.running(running),
-	.hblank(HBlank),
-	.vblank(VBlank),
-	.hsync(HSync),
-	.vsync(VSync),
-	.r(VGA_R),
-	.g(VGA_G),
-	.b(VGA_B)
+	.datain_h(1'b0),
+	.datain_l(1'b1),
+	.outclock(clk_mem),
+	.dataout(SDRAM_CLK),
+	.aclr(1'b0),
+	.aset(1'b0),
+	.oe(1'b1),
+	.outclocken(1'b1),
+	.sclr(1'b0),
+	.sset(1'b0)
 );
 
 assign CLK_VIDEO = clk_vid;

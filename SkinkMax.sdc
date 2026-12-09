@@ -2,10 +2,36 @@ derive_pll_clocks
 derive_clock_uncertainty
 
 # core specific constraints
-# clk_sys (the CPU, general[0]) and clk_vid (640x480's pixels, general[1])
-# share a PLL but never time against each other: every crossing goes
-# through a synchroniser (skinkmax_video's running_s; hps_io's video_calc
-# and sys_top's pll_hdmi_adj in MiSTer's framework).
+# The PLL's three clocks never time against each other: every crossing
+# goes through a synchroniser or a Gray-coded FIFO (rtl/skinkmax_cdc.sv;
+# hps_io's video_calc and sys_top's pll_hdmi_adj in MiSTer's framework).
+#   general[0]  clk_sys, 70 MHz: the CPU, the DDR3 port
+#   general[1]  clk_vid, 25 MHz: 640x480's pixels
+#   general[2]  clk_mem, 116.67 MHz: the SDRAM, with the chip's clock
+create_generated_clock -name sdram_pin_clk -invert \
+    -source [get_pins {emu|pll|pll_inst|altera_pll_i|general[2].gpll~PLL_OUTPUT_COUNTER|divclk}] \
+    [get_ports {SDRAM_CLK}]
+
 set_clock_groups -asynchronous \
     -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}] \
-    -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[1].gpll~PLL_OUTPUT_COUNTER|divclk}]
+    -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[1].gpll~PLL_OUTPUT_COUNTER|divclk}] \
+    -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[2].gpll~PLL_OUTPUT_COUNTER|divclk \
+                        sdram_pin_clk}]
+
+# The SDRAM (rtl/skinkmax_sdram.sv): Alliance's AS4C32M16SB, -7, its
+# datasheet's (Rev 1.2, March 2020) Table 16, CAS latency 3, as Skink 2's
+# x16.sdc has it. The chip's clock is clk_mem inverted, through a DDIO
+# register to the SDRAM_CLK pin. The board's traces are not in these.
+set sdram_pins [get_ports {SDRAM_A[*] SDRAM_BA[*] SDRAM_DQ[*] SDRAM_DQML SDRAM_DQMH \
+                           SDRAM_nCS SDRAM_nWE SDRAM_nRAS SDRAM_nCAS}]
+set_output_delay -clock sdram_pin_clk -max  1.5 $sdram_pins       ;# tIS
+set_output_delay -clock sdram_pin_clk -min -0.8 $sdram_pins       ;# tIH
+set_input_delay  -clock sdram_pin_clk -max  6.0 [get_ports {SDRAM_DQ[*]}]   ;# tAC
+set_input_delay  -clock sdram_pin_clk -min  2.5 [get_ports {SDRAM_DQ[*]}]   ;# tOH
+# A READ on edge k: the chip takes it half an edge later (k+0.5), and its
+# word is out tAC after the chip's edge two after that (k+2.5), held tOH
+# after the next (k+3.5); taken on our edge k+4 (the controller's CAP, 4).
+# The default hold, the next word against edge k+4, is the true one: a
+# READ an edge, the words come an edge apart.
+set_multicycle_path -from [get_clocks sdram_pin_clk] \
+    -to [get_clocks {*|pll|pll_inst|altera_pll_i|general[2].gpll~PLL_OUTPUT_COUNTER|divclk}] -setup -end 2

@@ -1,10 +1,14 @@
 // Skink Max: the CPU and everything it reaches.
 //
-// Bring-up step 1 (docs/skink-max.md): VexiiRiscv, the DDR3 as RAM at
-// 0x80000000, the CLINT, and the log. There's no boot ROM yet: MiSTer's
-// loader sends the program (boot1.rom, or the OSD's "Load program") into
-// the bottom of RAM, and the CPU starts there once it's in. Until a program
-// has arrived the CPU is held in reset.
+// Bring-up steps 1 and 2 (docs/skink-max.md): VexiiRiscv, the DDR3 as RAM
+// at 0x80000000, the CLINT, the log, and the framebuffer in the SDRAM at
+// 0x60000000. There's no boot ROM yet: MiSTer's loader sends the program
+// (boot1.rom, or the OSD's "Load program") into the bottom of RAM, and the
+// CPU starts there once it's in. Until a program has arrived the CPU is held
+// in reset.
+//
+// Three clocks: clk (the CPU and the DDR3), clk_mem (the SDRAM) and clk_vid
+// (the pixels), unrelated as far as anything here is concerned.
 
 module skinkmax_soc
 #(
@@ -12,6 +16,8 @@ module skinkmax_soc
 )
 (
 	input             clk,
+	input             clk_mem,
+	input             clk_vid,
 	input             reset,
 
 	// MiSTer's loader (hps_io), program bytes for RAM
@@ -31,7 +37,29 @@ module skinkmax_soc
 	output            DDRAM_RD,
 	output     [63:0] DDRAM_DIN,
 	output      [7:0] DDRAM_BE,
-	output            DDRAM_WE
+	output            DDRAM_WE,
+
+	// The SDRAM's pins (skinkmax_sdram), clk_mem's
+	output            SDRAM_nCS,
+	output            SDRAM_nRAS,
+	output            SDRAM_nCAS,
+	output            SDRAM_nWE,
+	output      [1:0] SDRAM_BA,
+	output     [12:0] SDRAM_A,
+	output            SDRAM_DQML,
+	output            SDRAM_DQMH,
+	output     [15:0] SDRAM_DQ_O,
+	output            SDRAM_DQ_OE,
+	input      [15:0] SDRAM_DQ_I,
+
+	// The picture, clk_vid's
+	output            HBlank,
+	output            VBlank,
+	output            HSync,
+	output            VSync,
+	output      [7:0] R,
+	output      [7:0] G,
+	output      [7:0] B
 );
 
 // ---- The loader: bytes into 64-bit words, each written as it fills ----
@@ -154,6 +182,13 @@ wire [27:0] log_addr;
 wire [63:0] log_data;
 wire  [7:0] log_be;
 
+wire        video_sel, video_error;
+wire [11:0] video_offset;
+wire [63:0] video_rdata;
+wire        sd_push, sd_full, sd_done, sd_rsp_empty, sd_rsp_pop;
+wire [96:0] sd_entry;
+wire [63:0] sd_rsp_data;
+
 skinkmax_io #(.TIMEBASE_HZ(CLK_HZ)) io
 (
 	.clk(clk),
@@ -174,7 +209,18 @@ skinkmax_io #(.TIMEBASE_HZ(CLK_HZ)) io
 	.log_addr(log_addr),
 	.log_data(log_data),
 	.log_be(log_be),
-	.log_done(log_done)
+	.log_done(log_done),
+	.video_sel(video_sel),
+	.video_offset(video_offset),
+	.video_rdata(video_rdata),
+	.video_error(video_error),
+	.sd_push(sd_push),
+	.sd_entry(sd_entry),
+	.sd_full(sd_full),
+	.sd_done(sd_done),
+	.sd_rsp_empty(sd_rsp_empty),
+	.sd_rsp_data(sd_rsp_data),
+	.sd_rsp_pop(sd_rsp_pop)
 );
 
 // ---- The DDR3 ----
@@ -228,6 +274,104 @@ skinkmax_ddr ddr
 	.DDRAM_DIN(DDRAM_DIN),
 	.DDRAM_BE(DDRAM_BE),
 	.DDRAM_WE(DDRAM_WE)
+);
+
+// ---- The SDRAM and the picture ----
+
+wire        fb_valid, fb_take, fb_dvalid;
+wire [25:0] fb_addr;
+wire  [6:0] fb_len;
+wire [15:0] fb_data;
+wire        cpu_empty, cpu_pop, rsp_push;
+wire [96:0] cpu_entry;
+wire [63:0] rsp_data;
+wire  [1:0] sd_dqm;
+
+skinkmax_afifo #(.W(97), .AW(3)) sd_cmd_fifo
+(
+	.wclk(clk),
+	.wr(sd_push),
+	.wdata(sd_entry),
+	.full(sd_full),
+	.done(sd_done),
+	.rclk(clk_mem),
+	.rd(cpu_pop),
+	.rdata(cpu_entry),
+	.empty(cpu_empty)
+);
+
+skinkmax_afifo #(.W(64), .AW(2)) sd_rsp_fifo
+(
+	.wclk(clk_mem),
+	.wr(rsp_push),
+	.wdata(rsp_data),
+	.full(),
+	.done(),
+	.rclk(clk),
+	.rd(sd_rsp_pop),
+	.rdata(sd_rsp_data),
+	.empty(sd_rsp_empty)
+);
+
+skinkmax_sdram sdram
+(
+	.clk(clk_mem),
+	.fb_valid(fb_valid),
+	.fb_addr(fb_addr),
+	.fb_len(fb_len),
+	.fb_take(fb_take),
+	.fb_dvalid(fb_dvalid),
+	.fb_data(fb_data),
+	.cpu_valid(!cpu_empty),
+	.cpu_write(cpu_entry[96]),
+	.cpu_addr(cpu_entry[95:72]),
+	.cpu_wdata(cpu_entry[71:8]),
+	.cpu_mask(cpu_entry[7:0]),
+	.cpu_pop(cpu_pop),
+	.rsp_push(rsp_push),
+	.rsp_data(rsp_data),
+	.sd_cs_n(SDRAM_nCS),
+	.sd_ras_n(SDRAM_nRAS),
+	.sd_cas_n(SDRAM_nCAS),
+	.sd_we_n(SDRAM_nWE),
+	.sd_ba(SDRAM_BA),
+	.sd_a(SDRAM_A),
+	.sd_dqm(sd_dqm),
+	.sd_dq_o(SDRAM_DQ_O),
+	.sd_dq_oe(SDRAM_DQ_OE),
+	.sd_dq_i(SDRAM_DQ_I)
+);
+assign {SDRAM_DQMH, SDRAM_DQML} = sd_dqm;
+
+// The vblank interrupt waits for the PLIC (bring-up step 3)
+skinkmax_video video
+(
+	.clk_sys(clk),
+	.reset(cpu_reset),
+	.running(running),
+	.reg_sel(video_sel),
+	.reg_write(io_cmd_write),
+	.reg_offset(video_offset),
+	.reg_wdata(io_cmd_data),
+	.reg_mask(io_cmd_mask),
+	.reg_rdata(video_rdata),
+	.reg_error(video_error),
+	.irq(),
+	.clk_mem(clk_mem),
+	.fb_valid(fb_valid),
+	.fb_addr(fb_addr),
+	.fb_len(fb_len),
+	.fb_take(fb_take),
+	.fb_dvalid(fb_dvalid),
+	.fb_data(fb_data),
+	.clk_vid(clk_vid),
+	.hblank(HBlank),
+	.vblank(VBlank),
+	.hsync(HSync),
+	.vsync(VSync),
+	.r(R),
+	.g(G),
+	.b(B)
 );
 
 endmodule
