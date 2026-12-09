@@ -400,7 +400,7 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
 	rm -rf $(B)/root
 	mkdir -p $(B)/root
 	cd $(B)/root && mkdir -p usr/bin usr/sbin usr/lib usr/share/man/man8 dev proc sys \
-			tmp run var/lib var/log root home mnt && \
+			tmp run var/lib var/log root home boot mnt && \
 		ln -s usr/bin bin && ln -s usr/sbin sbin && ln -s usr/lib lib && \
 		ln -s ../run var/run && ln -s ../run/lock var/lock
 	cp -R root/. $(B)/root/
