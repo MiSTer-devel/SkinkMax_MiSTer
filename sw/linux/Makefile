@@ -870,7 +870,10 @@ clean:
 		$(B)/bash-$(BASH_VER) $(B)/bash-build \
 		$(B)/zlib-$(ZLIB_VER) $(B)/zlib-root $(B)/mandoc-$(MANDOC_VER) $(B)/mandoc-root \
 		$(B)/ncurses-$(NCURSES_VER) $(B)/ncurses-build $(B)/ncurses-root \
-		$(B)/libedit-$(LIBEDIT_VER) $(B)/libedit-build $(B)/libedit-root
+		$(B)/libedit-$(LIBEDIT_VER) $(B)/libedit-build $(B)/libedit-root \
+		$(B)/alsa-lib-$(ALSA_LIB_VER) $(B)/alsa-lib-build $(B)/alsa-lib-root \
+		$(B)/alsa-utils-$(ALSA_UTILS_VER) $(B)/alsa-utils-build $(B)/alsa-utils-root \
+		$(B)/alsa-tools-$(ALSA_TOOLS_VER) $(B)/sbiload-build $(B)/alsa-tools-root
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
 	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.patched $(B)/ubase/.built $(B)/dash/.patched
 
