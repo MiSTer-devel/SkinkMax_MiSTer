@@ -9,8 +9,8 @@
 //   0x1000_1000  the video registers (skinkmax_video)
 //   0x1000_2000  the card's SPI controller (skinkmax_spi)
 //   0x1000_3000  the devices on the dev port, a 4K page each: the clock,
-//   -0x1000_7FFF the keyboard, the mouse and pads, the sound, the random
-//                number generator (skinkmax_soc)
+//   -0x1000_FFFF the keyboard, the mouse and pads, the sound, the random
+//                number generator, the serial port (skinkmax_soc)
 //   0x6000_0000  the SDRAM, 128 MB (skinkmax_sdram)
 //
 // The log: each byte written goes into a strip at the top of the DDR3
@@ -74,7 +74,7 @@ module skinkmax_io
 
 	// The devices from 0x1000_3000 to 0x1000_7FFF
 	output            dev_sel,
-	output     [14:0] dev_offset,
+	output     [15:0] dev_offset,
 	input      [63:0] dev_rdata,
 	input             dev_error,
 
@@ -106,8 +106,8 @@ wire is_tb    = cmd_address[31:3] == 29'h0200_0001;   // 0x1000_0008
 wire is_rst   = cmd_address[31:3] == 29'h0200_0002;   // 0x1000_0010
 wire is_video = cmd_address[31:12] == 20'h1000_1;
 wire is_spi   = cmd_address[31:11] == 21'h02_0004;    // 0x1000_2000-0x1000_27FF
-wire is_dev   = cmd_address[31:15] == 17'h0_2000      // 0x1000_3000-0x1000_7FFF
-             && cmd_address[14:12] >= 3'd3;
+wire is_dev   = cmd_address[31:16] == 16'h1000        // 0x1000_3000-0x1000_FFFF
+             && cmd_address[15:12] >= 4'd3;
 wire is_sdram = cmd_address[31:27] == 5'b0110_0;      // 0x6000_0000-0x67FF_FFFF
 
 // The log takes a byte only when its last one is in the DDR3
@@ -132,7 +132,7 @@ assign video_offset = {cmd_address[11:3], 3'b000};
 assign spi_sel      = take && is_spi;
 assign spi_offset   = {cmd_address[10:3], 3'b000};
 assign dev_sel      = take && is_dev;
-assign dev_offset   = {cmd_address[14:3], 3'b000};
+assign dev_offset   = {cmd_address[15:3], 3'b000};
 assign sd_push      = take && is_sdram && !reset;
 assign sd_entry     = {cmd_write, cmd_address[26:3], cmd_data, cmd_mask};
 assign sd_rsp_pop   = sd_wait && !sd_rsp_empty;

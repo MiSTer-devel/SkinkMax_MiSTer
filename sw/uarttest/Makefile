@@ -1,0 +1,43 @@
+# Skink Max: the serial port's test (main.c),
+# build/boot1.rom for the board and build-sim/boot1.rom (make SIM=1) for the
+# simulator:
+#   sim/run.sh sw/uarttest/build-sim/boot1.rom
+
+LIB     := ../lib
+include $(LIB)/toolchain.mk
+
+ARCH   := -march=rv64imafdc_zicsr_zifencei -mabi=lp64d -mcmodel=medany
+CFLAGS := $(ARCH) -O2 -ffreestanding -fno-builtin -Wall -I $(LIB)
+ifdef SIM
+B := build-sim
+CFLAGS += -DUARTTEST_SIM
+else
+B := build
+endif
+
+OBJS := $(B)/start.o $(B)/main.o $(B)/log.o $(B)/libc.o
+
+all: $(B)/boot1.rom
+
+$(B)/main.o: main.c $(LIB)/skinkmax.h $(LIB)/log.h
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(B)/%.o: $(LIB)/%.c $(LIB)/skinkmax.h $(LIB)/log.h
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(B)/start.o: $(LIB)/start.S
+	@mkdir -p $(B)
+	$(CC) $(ARCH) -c $< -o $@
+
+$(B)/uarttest.elf: $(OBJS) $(LIB)/link.ld
+	$(CC) $(ARCH) $(LDFLAGS) -T $(LIB)/link.ld $(OBJS) -o $@
+
+$(B)/boot1.rom: $(B)/uarttest.elf
+	$(OBJCOPY) -O binary $< $@
+
+clean:
+	rm -rf build build-sim
+
+.PHONY: all clean

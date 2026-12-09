@@ -67,6 +67,13 @@ module skinkmax_soc
 	input             kbd_dat_in,
 	output            kbd_clk_out,
 	output            kbd_dat_out,
+	// The serial port to the ARM side's ttyS1, its pins active low
+	input             uart_rxd,
+	input             uart_cts_n,
+	input             uart_dsr_n,
+	output            uart_txd,
+	output            uart_rts_n,
+	output            uart_dtr_n,
 	input      [24:0] ps2_mouse,
 	input      [15:0] ps2_mouse_ext,
 	input      [31:0] joystick [6],
@@ -292,7 +299,7 @@ wire        spi_sel, spi_error, spi_irq;
 wire [10:0] spi_offset;
 wire [63:0] spi_rdata;
 wire        dev_sel, dev_error;
-wire [14:0] dev_offset;
+wire [15:0] dev_offset;
 wire [63:0] dev_rdata;
 wire [11:0] video_offset;
 wire [63:0] video_rdata;
@@ -468,25 +475,29 @@ assign {SDRAM_DQMH, SDRAM_DQML} = sd_dqm;
 
 // Device interrupts, the PLIC's sources: 1 the video's vblank, 2 the card's
 // SPI controller, 3 the clock's alarm, 4 the keyboard, 5 the mouse and
-// pads, 6 the sound
-wire video_irq, rtc_irq, kbd_irq, input_irq, sound_irq;
-assign irq = {25'd0, sound_irq, input_irq, kbd_irq, rtc_irq, spi_irq, video_irq};
+// pads, 6 the sound, 7 the serial port
+wire video_irq, rtc_irq, kbd_irq, input_irq, sound_irq, uart_irq;
+assign irq = {24'd0, uart_irq, sound_irq, input_irq, kbd_irq, rtc_irq, spi_irq, video_irq};
 
 // ---- The devices on the dev port, a 4K page each ----
 
-localparam [2:0] PAGE_RTC = 3, PAGE_KBD = 4, PAGE_INPUT = 5, PAGE_SOUND = 6, PAGE_RNG = 7;
-wire [2:0] page = dev_offset[14:12];
-reg  [2:0] page_was;
+localparam [3:0] PAGE_RTC = 3, PAGE_KBD = 4, PAGE_INPUT = 5, PAGE_SOUND = 6, PAGE_RNG = 7,
+                 PAGE_UART = 8;
+wire [3:0] page = dev_offset[15:12];
+reg  [3:0] page_was;
 always @(posedge clk) if (dev_sel) page_was <= page;
 
-wire [63:0] rtc_rdata, kbd_rdata, input_rdata, sound_rdata, rng_rdata;
-wire        rtc_error, kbd_error, input_error, sound_error, rng_error;
+// Pages 9 to 15 have nothing: they read 0 and answer an error
+wire [63:0] rtc_rdata, kbd_rdata, input_rdata, sound_rdata, rng_rdata, uart_rdata;
+wire        rtc_error, kbd_error, input_error, sound_error, rng_error, uart_error;
 assign dev_rdata = page_was == PAGE_RTC ? rtc_rdata : page_was == PAGE_KBD ? kbd_rdata
                  : page_was == PAGE_INPUT ? input_rdata : page_was == PAGE_SOUND ? sound_rdata
-                 : rng_rdata;
+                 : page_was == PAGE_RNG ? rng_rdata : page_was == PAGE_UART ? uart_rdata
+                 : 64'd0;
 assign dev_error = page_was == PAGE_RTC ? rtc_error : page_was == PAGE_KBD ? kbd_error
                  : page_was == PAGE_INPUT ? input_error : page_was == PAGE_SOUND ? sound_error
-                 : rng_error;
+                 : page_was == PAGE_RNG ? rng_error : page_was == PAGE_UART ? uart_error
+                 : 1'b1;
 
 skinkmax_rtc #(.CLK_HZ(CLK_HZ)) rtc
 (
@@ -575,6 +586,26 @@ skinkmax_rng rng
 	.rdata(rng_rdata),
 	.rerror(rng_error),
 	.noise(rng_noise)
+);
+
+skinkmax_uart #(.CLK_HZ(CLK_HZ)) uart
+(
+	.clk(clk),
+	.reset(cpu_reset),
+	.sel(dev_sel && page == PAGE_UART),
+	.write(io_cmd_write),
+	.offset(dev_offset[7:0]),
+	.wdata(io_cmd_data),
+	.mask(io_cmd_mask),
+	.rdata(uart_rdata),
+	.rerror(uart_error),
+	.irq(uart_irq),
+	.uart_rxd(uart_rxd),
+	.uart_cts_n(uart_cts_n),
+	.uart_dsr_n(uart_dsr_n),
+	.uart_txd(uart_txd),
+	.uart_rts_n(uart_rts_n),
+	.uart_dtr_n(uart_dtr_n)
 );
 
 // ---- The card ----

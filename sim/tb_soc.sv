@@ -80,6 +80,9 @@ wire  [7:0] R, G, B;
 
 reg  [32:0] timestamp = 0;
 wire        kbd_clk_in, kbd_dat_in, kbd_clk_out, kbd_dat_out;
+// The serial port, its pins joined to each other: TX to RX, RTS to CTS,
+// DTR to DSR (sw/uarttest)
+wire        uart_txd, uart_rts_n, uart_dtr_n;
 reg  [24:0] ps2_mouse = 0;
 reg  [15:0] ps2_mouse_ext = 0;
 reg  [31:0] joystick [6];
@@ -103,6 +106,8 @@ skinkmax_soc soc
 	.SD_SCK(SD_SCK), .SD_MOSI(SD_MOSI), .SD_CS(SD_CS), .SD_MISO(SD_MISO),
 	.timestamp(timestamp),
 	.kbd_clk_in(kbd_clk_in), .kbd_dat_in(kbd_dat_in), .kbd_clk_out(kbd_clk_out), .kbd_dat_out(kbd_dat_out),
+	.uart_rxd(uart_txd), .uart_cts_n(uart_rts_n), .uart_dsr_n(uart_dtr_n),
+	.uart_txd(uart_txd), .uart_rts_n(uart_rts_n), .uart_dtr_n(uart_dtr_n),
 	.ps2_mouse(ps2_mouse), .ps2_mouse_ext(ps2_mouse_ext),
 	.joystick(joystick), .analog_l(analog_l), .analog_r(analog_r),
 	.audio_l(audio_l), .audio_r(audio_r),

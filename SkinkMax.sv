@@ -25,7 +25,6 @@ module emu
 
 assign ADC_BUS  = 'Z;
 assign USER_OUT = '1;
-assign {UART_RTS, UART_TXD, UART_DTR} = 0;
 
 assign VGA_SL = 0;
 assign VGA_F1 = 0;
@@ -215,6 +214,12 @@ skinkmax_soc #(.CLK_HZ(CLK_HZ)) soc
 	.kbd_dat_in(kbd_dat_in),
 	.kbd_clk_out(kbd_clk_out),
 	.kbd_dat_out(kbd_dat_out),
+	.uart_rxd(UART_RXD),
+	.uart_cts_n(UART_CTS),
+	.uart_dsr_n(UART_DSR),
+	.uart_txd(UART_TXD),
+	.uart_rts_n(UART_RTS),
+	.uart_dtr_n(UART_DTR),
 	.ps2_mouse(ps2_mouse),
 	.ps2_mouse_ext(ps2_mouse_ext),
 	.joystick(joystick),
