@@ -1,9 +1,9 @@
 #!/bin/sh
 # Builds the Verilator model of skinkmax_soc and its surroundings
 # (sim/tb_soc.sv) once, and runs a program on it.
-#   sim/run.sh [program.rom] [clk_sys cycle limit]
-# The default program is the bring-up's simulation build (make SIM=1 in
-# sw/bringup). Frames go to sim/frames.
+#   sim/run.sh program.rom [clk_sys cycle limit]
+# The program is a simulation build (make SIM=1) of one of sw/'s tests, as
+# sw/devtest/build-sim/boot1.rom. Frames go to sim/frames.
 #
 #   TRACE_IO=1   a separate model that prints every uncached access
 #   DELAYS=fast  the SDRAM board's delays at the short end of the window the
@@ -41,7 +41,7 @@ if [ ! -x $OBJ/Vtb_soc ] || [ -n "$(find $SRC -newer $OBJ/Vtb_soc)" ]; then
 fi
 mkdir -p sim/frames
 rm -f sim/frames/frame_*.ppm
-ROM=${1:-sw/bringup/build-sim/boot1.rom}
+ROM=${1:?usage: sim/run.sh program.rom [clk_sys cycle limit]}
 CYCLES=${2:-400000000}
 # Registers start at random values, a different set each run (SEED=n repeats one)
 SEED=${SEED:-$(( $(od -An -N2 -tu2 /dev/urandom) + 1 ))}

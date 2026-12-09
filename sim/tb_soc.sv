@@ -33,7 +33,7 @@
 // line "<RST>" in the log is answered with the OSD's reset, 100 cycles of
 // it, as the program would get from someone pressing it.
 //
-//   +rom=FILE      the program (default sw/bringup/build-sim/boot1.rom)
+//   +rom=FILE      the program (sim/run.sh's first argument)
 //   +frames=DIR    where frames go (default sim/frames)
 //   +cycles=N      the most clk_sys cycles to run
 //   +sd=FILE       the card's image, if there's a card
@@ -371,7 +371,7 @@ int     phase = 0;     // 0 waiting, 1 sending, 2 done
 
 initial begin
 	int f, c;
-	if (!$value$plusargs("rom=%s", rom)) rom = "sw/bringup/build-sim/boot1.rom";
+	if (!$value$plusargs("rom=%s", rom)) begin $display("no +rom=FILE"); $finish; end
 	if (!$value$plusargs("frames=%s", frames_dir)) frames_dir = "sim/frames";
 	if (!$value$plusargs("cycles=%d", max_cycles)) max_cycles = 400_000_000;
 	f = $fopen(rom, "rb");
