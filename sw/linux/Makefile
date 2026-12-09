@@ -37,6 +37,8 @@
 #     library, with its database and programs (clear, reset, tput...); dash
 #     edits its command lines with libedit, on it. iputils (ping, tracepath,
 #     arping) and iproute2 (ip, ss); OpenSSH, whose sshd rc.init starts.
+#     shadow's useradd and the other tools for accounts and groups; sudo,
+#     for the wheel group.
 #   musl, from the checkout in $(MUSL) (~/musl by default), built out of its
 #     tree; its compiler runtime is LLVM's compiler-rt builtins (no libgcc),
 #     built from the release matching Debian 12's clang-19
@@ -44,9 +46,10 @@
 # Downloads are pinned: the kernel by its SHA-256 from kernel.org's
 # sha256sums.asc, OpenSBI, sinit, sbase, ubase, dash and pppd by their
 # commits (dash's, its v0.5.13.6 release; pppd's, v2.5.5), ncurses,
-# libedit, iputils, iproute2 and OpenSSH as below, compiler-rt and LLVM's
-# CMake modules by the SHA-256 of the release files whose signatures
-# (LLVM's release-keys.asc, Tobias Hieta's key) checked good.
+# libedit, iputils, iproute2, OpenSSH, shadow and sudo as below,
+# compiler-rt and LLVM's CMake modules by the SHA-256 of the release files
+# whose signatures (LLVM's release-keys.asc, Tobias Hieta's key) checked
+# good.
 # Everything builds with Clang and
 # LLVM's tools, version 15 or later (LLVM_SUFFIX picks one, -19 by default as
 # Debian 12 names them): riscv64-unknown-elf's linker can't link the kernel's
@@ -96,7 +99,8 @@ LIBEDIT_SHA := 432d5e7ea8b0116dd39f2eca7bc11d0eed77faa6b77ea526ace89907c23ea4a0
 # built; iproute2, its release for the kernel's 6.18 (Stephen Hemminger's,
 # over the uncompressed tar; kernel.org's pgpkeys, keys.openpgp.org);
 # OpenSSH, portable (Damien Miller's; OpenBSD's RELEASE_KEY.asc,
-# keyserver.ubuntu.com)
+# keyserver.ubuntu.com); shadow (Alejandro Colomar's) and sudo (Todd C.
+# Miller's), each from keyserver.ubuntu.com and keys.openpgp.org
 IPUTILS_VER  := 20250605
 IPUTILS_URL  := https://github.com/iputils/iputils/releases/download/$(IPUTILS_VER)/iputils-$(IPUTILS_VER).tar.xz
 IPUTILS_SHA  := 6f213700dbf96b5cc4499ca70cb15ecd69c09f405b06785bb4a1a10b572b6276
@@ -106,6 +110,12 @@ IPROUTE2_SHA := 6ba520e1975e4c50dc931eeae91ea37c198b8a173744885f8895b84325f9d456
 OPENSSH_VER  := 10.6p2
 OPENSSH_URL  := https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-$(OPENSSH_VER).tar.gz
 OPENSSH_SHA  := 9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b
+SHADOW_VER   := 4.20.4
+SHADOW_URL   := https://github.com/shadow-maint/shadow/releases/download/$(SHADOW_VER)/shadow-$(SHADOW_VER).tar.xz
+SHADOW_SHA   := 639d03cd7821b4086deba50485a1b8041acbb0d1d3c33c20ebd4708e0eeb9bc7
+SUDO_VER     := 1.9.17p2
+SUDO_URL     := https://www.sudo.ws/dist/sudo-$(SUDO_VER).tar.gz
+SUDO_SHA     := 4a38a1ab3adb1199257edc2a7c4a2bd714665eb605b04368843b06dada2cfcfb
 PPP_URL      := https://github.com/ppp-project/ppp.git
 PPP_COMMIT   := 4dc474cacfa045d1ee1b10c388d8c864e3ed3b30
 
@@ -199,6 +209,18 @@ $(B)/dl/openssh-$(OPENSSH_VER).tar.gz:
 	@mkdir -p $(@D)
 	curl -sSfL -o $@.part $(OPENSSH_URL)
 	echo "$(OPENSSH_SHA)  $@.part" | sha256sum -c --quiet
+	mv $@.part $@
+
+$(B)/dl/shadow-$(SHADOW_VER).tar.xz:
+	@mkdir -p $(@D)
+	curl -sSfL -o $@.part $(SHADOW_URL)
+	echo "$(SHADOW_SHA)  $@.part" | sha256sum -c --quiet
+	mv $@.part $@
+
+$(B)/dl/sudo-$(SUDO_VER).tar.gz:
+	@mkdir -p $(@D)
+	curl -sSfL -o $@.part $(SUDO_URL)
+	echo "$(SUDO_SHA)  $@.part" | sha256sum -c --quiet
 	mv $@.part $@
 
 # compiler-rt, and the CMake modules it shares with the rest of LLVM
@@ -381,6 +403,44 @@ $(B)/openssh-root/usr/sbin/sshd: $(B)/dl/openssh-$(OPENSSH_VER).tar.gz $(wildcar
 	$(MAKE) -C $(B)/openssh-build -j$(JOBS) >/dev/null
 	$(MAKE) -C $(B)/openssh-build install-nokeys DESTDIR=$(B)/openssh-root STRIP_OPT= >/dev/null
 
+# shadow: useradd and the rest, into build/shadow-root, of which the card
+# takes the tools for accounts and groups (SHADOW_TOOLS) and login.defs;
+# ubase's login, passwd and su stay. No PAM, logind, subordinate IDs or
+# NLS, and none of the libraries it can use (ACL, audit, SELinux, libbsd,
+# nscd, sssd, tcb). Its manual pages are made from DocBook only, by
+# xsltproc and DocBook's stylesheets, so none yet.
+SHADOW_TOOLS := useradd userdel usermod groupadd groupdel groupmod
+$(B)/shadow-root/usr/sbin/useradd: $(B)/dl/shadow-$(SHADOW_VER).tar.xz $(LIBC)
+	rm -rf $(B)/shadow-$(SHADOW_VER) $(B)/shadow-build $(B)/shadow-root
+	tar -C $(B) -xf $<
+	mkdir -p $(B)/shadow-build
+	cd $(B)/shadow-build && $(B)/shadow-$(SHADOW_VER)/configure --host=riscv64-linux-musl \
+		--build=$(shell cc -dumpmachine) --prefix=/usr --sysconfdir=/etc --disable-shared \
+		--disable-nls --disable-logind --disable-subordinate-ids --without-libpam \
+		--without-audit --without-selinux --without-acl --without-btrfs --without-tcb \
+		--without-nscd --without-sssd --without-libbsd --without-su \
+		CC="$(UCCL)" CFLAGS=-O2 AR=llvm-ar$(LLVM_SUFFIX) RANLIB=llvm-ranlib$(LLVM_SUFFIX) >/dev/null
+	$(MAKE) -C $(B)/shadow-build -j$(JOBS) >/dev/null
+	$(MAKE) -C $(B)/shadow-build install DESTDIR=$(B)/shadow-root >/dev/null
+
+# sudo: its sudoers policy built in (no plugins to load), passwords checked
+# against /etc/shadow (no PAM), its log /var/log/sudo.log (no syslog daemon
+# here), no mail; into build/sudo-root, owners left to mkcard.sh (the
+# builder isn't root), and the card takes sudo, sudoedit and visudo
+$(B)/sudo-root/usr/bin/sudo: $(B)/dl/sudo-$(SUDO_VER).tar.gz $(LIBC)
+	rm -rf $(B)/sudo-$(SUDO_VER) $(B)/sudo-build $(B)/sudo-root
+	tar -C $(B) -xf $<
+	mkdir -p $(B)/sudo-build
+	cd $(B)/sudo-build && $(B)/sudo-$(SUDO_VER)/configure --host=riscv64-linux-musl \
+		--build=$(shell cc -dumpmachine) --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/lib \
+		--with-rundir=/run/sudo --with-vardir=/var/lib/sudo --with-logging=file \
+		--with-logpath=/var/log/sudo.log --with-secure-path=/usr/sbin:/usr/bin --with-env-editor \
+		--without-pam --without-sendmail --disable-nls --enable-zlib=no \
+		--enable-static-sudoers --disable-shared-libutil --disable-shared \
+		CC="$(UCCL)" CFLAGS=-O2 AR=llvm-ar$(LLVM_SUFFIX) RANLIB=llvm-ranlib$(LLVM_SUFFIX) >/dev/null
+	$(MAKE) -C $(B)/sudo-build -j$(JOBS) >/dev/null
+	$(MAKE) -C $(B)/sudo-build install DESTDIR=$(B)/sudo-root INSTALL_OWNER= >/dev/null
+
 # pppd's connect program for the link to the MiSTer (pppfresh.c)
 $(B)/pppfresh: pppfresh.c $(LIBC)
 	$(UCC) -O2 -Wall -Wextra $(ULDFLAGS) -s $< -o $@
@@ -396,7 +456,8 @@ ROOT_FILES := $(shell find root -type f)
 # is built for /usr too, where bc looks for its library.
 $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-build/src/dash \
     $(B)/ppp-build/pppd/pppd $(B)/pppfresh $(B)/iputils-root/usr/bin/ping \
-    $(B)/iproute2-root/sbin/ip $(B)/openssh-root/usr/sbin/sshd $(B)/bootlog $(LIBC) $(ROOT_FILES)
+    $(B)/iproute2-root/sbin/ip $(B)/openssh-root/usr/sbin/sshd $(B)/shadow-root/usr/sbin/useradd \
+    $(B)/sudo-root/usr/bin/sudo $(B)/bootlog $(LIBC) $(ROOT_FILES)
 	rm -rf $(B)/root
 	mkdir -p $(B)/root
 	cd $(B)/root && mkdir -p usr/bin usr/sbin usr/lib usr/share/man/man8 dev proc sys \
@@ -430,6 +491,24 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
 	llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/ping $(B)/root/usr/bin/tracepath $(B)/root/usr/bin/arping \
 		$(B)/root/usr/sbin/ip $(B)/root/usr/sbin/ss $(B)/root/usr/sbin/sshd $(B)/root/usr/lib/ssh/* \
 		$(addprefix $(B)/root/usr/bin/,ssh scp sftp ssh-add ssh-agent ssh-keygen ssh-keyscan)
+	cd $(B)/shadow-root && cp $(addprefix usr/sbin/,$(SHADOW_TOOLS)) $(B)/root/usr/sbin/ && \
+		cp etc/login.defs $(B)/root/etc/
+	llvm-strip$(LLVM_SUFFIX) $(addprefix $(B)/root/usr/sbin/,$(SHADOW_TOOLS))
+	@# sudo, set-user-ID root; its stock sudoers, with the line letting the
+	@# wheel group's members run anything (with their own password) turned on
+	cd $(B)/sudo-root && cp -P usr/bin/sudo usr/bin/sudoedit $(B)/root/usr/bin/ && \
+		cp usr/sbin/visudo $(B)/root/usr/sbin/ && cp etc/sudo.conf $(B)/root/etc/ && \
+		cp usr/share/man/man8/sudo.8 usr/share/man/man8/sudoedit.8 usr/share/man/man8/visudo.8 \
+			$(B)/root/usr/share/man/man8/ && \
+		cp usr/share/man/man5/sudoers.5 usr/share/man/man5/sudo.conf.5 \
+			usr/share/man/man5/sudoers_timestamp.5 $(B)/root/usr/share/man/man5/
+	sed 's/^# %wheel ALL=(ALL:ALL) ALL$$/%wheel ALL=(ALL:ALL) ALL/' $(B)/sudo-root/etc/sudoers \
+		> $(B)/root/etc/sudoers
+	grep -qx '%wheel ALL=(ALL:ALL) ALL' $(B)/root/etc/sudoers
+	mkdir -p $(B)/root/etc/sudoers.d
+	llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/sudo $(B)/root/usr/sbin/visudo
+	chmod 4755 $(B)/root/usr/bin/sudo
+	chmod 440 $(B)/root/etc/sudoers
 	cp $(LIBC) $(B)/root/usr/lib/
 	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(B)/root/usr/lib/
 	chmod 600 $(B)/root/etc/shadow
@@ -539,6 +618,8 @@ clean:
 		$(B)/iputils-$(IPUTILS_VER) $(B)/iputils-build $(B)/iputils-root \
 		$(B)/iproute2-$(IPROUTE2_VER) $(B)/iproute2-root \
 		$(B)/openssh-$(OPENSSH_VER) $(B)/openssh-build $(B)/openssh-root $(B)/dash-build $(B)/ppp-build \
+		$(B)/shadow-$(SHADOW_VER) $(B)/shadow-build $(B)/shadow-root \
+		$(B)/sudo-$(SUDO_VER) $(B)/sudo-build $(B)/sudo-root \
 		$(B)/ncurses-$(NCURSES_VER) $(B)/ncurses-build $(B)/ncurses-root \
 		$(B)/libedit-$(LIBEDIT_VER) $(B)/libedit-build $(B)/libedit-root
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
