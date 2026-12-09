@@ -1,0 +1,37 @@
+# /etc/ppp/peers/mister: the link to the MiSTer's own pppd, which its OSD's
+# UART menu starts at PPP (pppd(8); rc.init runs "pppd call mister"). Its
+# side, /sbin/uartmode and /media/fat/linux/ppp_options on the MiSTer, gives
+# this end an address on the MiSTer's network, ending in .254, and answers
+# for it there (proxyarp). It takes no login (noauth) and sends no DNS
+# servers.
+
+# The serial port (rtl/skinkmax_uart.sv), at the one speed the core's UART
+# menu has: divisor 2 at both ends, 3.125 Mbaud
+/dev/ttyS0
+3000000
+
+# RTS/CTS, as the MiSTer's end has it; no carrier detect line
+crtscts
+local
+lock
+
+# As the MiSTer's end asks: no control characters escaped, and no login
+asyncmap 0
+noauth
+
+# The address is the MiSTer's to give; the network beyond it is reached
+# through it
+noipdefault
+defaultroute
+
+# Kept up: tried again when it drops or the MiSTer isn't at PPP yet, 5
+# seconds apart, without giving up; a MiSTer that stops answering is
+# noticed in 2 minutes, as by its end
+persist
+maxfail 0
+holdoff 5
+lcp-echo-interval 30
+lcp-echo-failure 4
+
+# What it says, with no syslog daemon here
+logfile /var/log/pppd.log

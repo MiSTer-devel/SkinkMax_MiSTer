@@ -30,21 +30,24 @@
 #     and their manual pages. getty and login (ubase's) on the console. Our
 #     files are in root/: rc.init and rc.shutdown, and /etc. /sbin/bootlog
 #     (bootlog.c), which rc.init runs, puts the kernel's log and the DDR3
-#     port's counters in the bring-up log.
+#     port's counters in the bring-up log. pppd makes the network's link
+#     to the MiSTer over the serial port; /run is a tmpfs, with /var/run
+#     and /var/lock in it.
 #   musl, from the checkout in $(MUSL) (~/musl by default), built out of its
 #     tree; its compiler runtime is LLVM's compiler-rt builtins (no libgcc),
 #     built from the release matching Debian 12's clang-19
 #
 # Downloads are pinned: the kernel by its SHA-256 from kernel.org's
-# sha256sums.asc, OpenSBI, sinit, sbase, ubase and dash by their commits
-# (dash's, its v0.5.13.6 release), compiler-rt and LLVM's CMake modules
-# by the SHA-256 of the release files whose signatures (LLVM's release-keys.asc,
-# Tobias Hieta's key) checked good. Everything builds with Clang and
+# sha256sums.asc, OpenSBI, sinit, sbase, ubase, dash and pppd by their
+# commits (dash's, its v0.5.13.6 release; pppd's, v2.5.5), compiler-rt and
+# LLVM's CMake modules by the SHA-256 of the release files whose signatures
+# (LLVM's release-keys.asc, Tobias Hieta's key) checked good.
+# Everything builds with Clang and
 # LLVM's tools, version 15 or later (LLVM_SUFFIX picks one, -19 by default as
 # Debian 12 names them): riscv64-unknown-elf's linker can't link the kernel's
 # vDSO or OpenSBI, which are position-independent. Also needs dtc and the
 # usual kernel build tools (flex, bison, bc, cpio), CMake for compiler-rt,
-# and autoconf and automake for dash.
+# and autoconf and automake for dash, and libtool too for pppd.
 
 LLVM_SUFFIX ?= -19
 JOBS  ?= $(shell nproc)
@@ -71,6 +74,8 @@ UBASE_URL    := https://git.suckless.org/ubase
 UBASE_COMMIT := e8249b49ca3e02032dece5e0cdac3d236667a6d9
 DASH_URL     := https://git.kernel.org/pub/scm/utils/dash/dash.git
 DASH_COMMIT  := 0a896bfccbefdd5e79ae8ef6061f7e17e20c03f4
+PPP_URL      := https://github.com/ppp-project/ppp.git
+PPP_COMMIT   := 4dc474cacfa045d1ee1b10c388d8c864e3ed3b30
 
 B   := $(abspath build)
 K   := $(B)/linux-$(KVER)
@@ -127,6 +132,7 @@ $(eval $(call clone,sinit,$(SINIT_URL),$(SINIT_COMMIT)))
 $(eval $(call clone,sbase,$(SBASE_URL),$(SBASE_COMMIT)))
 $(eval $(call clone,ubase,$(UBASE_URL),$(UBASE_COMMIT)))
 $(eval $(call clone,dash,$(DASH_URL),$(DASH_COMMIT)))
+$(eval $(call clone,ppp,$(PPP_URL),$(PPP_COMMIT)))
 
 # compiler-rt, and the CMake modules it shares with the rest of LLVM
 $(B)/%-$(LLVM_VER).src.tar.xz:
@@ -181,6 +187,21 @@ $(B)/dash-build/src/dash: $(B)/dash/.cloned $(LIBC)
 		CFLAGS=-O2 LDFLAGS="-s $(ULDFLAGS)" CC_FOR_BUILD=cc >/dev/null
 	$(MAKE) -C $(B)/dash-build -j$(JOBS) >/dev/null
 
+# pppd, for the link to the MiSTer's pppd (etc/ppp/peers/mister): no
+# OpenSSL, PAM, pcap or plugins, so none of Microsoft's extensions or
+# EAP-TLS; no IPv6, as the kernel has none. Its configure is made by its
+# autogen.sh.
+$(B)/ppp-build/pppd/pppd: $(B)/ppp/.cloned $(LIBC)
+	cd $(B)/ppp && NOCONFIGURE=1 ./autogen.sh >/dev/null 2>&1
+	rm -rf $(B)/ppp-build
+	mkdir -p $(B)/ppp-build
+	cd $(B)/ppp-build && $(B)/ppp/configure --host=riscv64-linux-musl CC="$(UCC)" \
+		CFLAGS=-O2 LDFLAGS="-s $(ULDFLAGS)" --prefix=/usr --sysconfdir=/etc \
+		--localstatedir=/var --without-openssl --without-pam --without-pcap \
+		--disable-microsoft-extensions --disable-eaptls --disable-peap \
+		--disable-plugins --disable-ipv6cp --disable-shared >/dev/null
+	$(MAKE) -C $(B)/ppp-build/pppd -j$(JOBS) >/dev/null
+
 $(B)/bootlog: bootlog.c $(LIBC)
 	$(UCC) -O2 -Wall $(ULDFLAGS) -s $< -o $@
 
@@ -191,17 +212,23 @@ ROOT_FILES := $(shell find root -type f)
 # one; their manual pages in /usr/share/man, for a reader to come. sbase
 # is built for /usr too, where bc looks for its library.
 $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-build/src/dash \
-    $(B)/bootlog $(LIBC) $(ROOT_FILES)
+    $(B)/ppp-build/pppd/pppd $(B)/bootlog $(LIBC) $(ROOT_FILES)
 	rm -rf $(B)/root
 	mkdir -p $(B)/root
-	cd $(B)/root && mkdir -p usr/bin usr/sbin usr/lib dev proc sys tmp var/lib root mnt && \
-		ln -s usr/bin bin && ln -s usr/sbin sbin && ln -s usr/lib lib
+	cd $(B)/root && mkdir -p usr/bin usr/sbin usr/lib usr/share/man/man8 dev proc sys \
+			tmp run var/lib var/log root mnt && \
+		ln -s usr/bin bin && ln -s usr/sbin sbin && ln -s usr/lib lib && \
+		ln -s ../run var/run && ln -s ../run/lock var/lock
 	cp -R root/. $(B)/root/
 	$(MAKE) -C $(B)/ubase install DESTDIR=$(B)/root PREFIX=/usr >/dev/null
 	$(MAKE) -C $(B)/sbase install DESTDIR=$(B)/root PREFIX=/usr >/dev/null
 	cp $(B)/sinit/sinit $(B)/root/usr/sbin/init
 	cp $(B)/dash-build/src/dash $(B)/root/usr/bin/sh
 	cp $(B)/bootlog $(B)/root/usr/sbin/bootlog
+	cp $(B)/ppp-build/pppd/pppd $(B)/root/usr/sbin/pppd
+	cp $(B)/ppp/pppd/pppd.8 $(B)/root/usr/share/man/man8/
+	mkdir -p $(B)/root/usr/share/doc/ppp
+	cp $(B)/ppp/LICENSE.BSD $(B)/ppp/LICENSE.GPL-2 $(B)/root/usr/share/doc/ppp/
 	cp $(LIBC) $(B)/root/usr/lib/
 	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(B)/root/usr/lib/
 	chmod 600 $(B)/root/etc/shadow
@@ -307,7 +334,7 @@ $(B)/SKINKMAX.BIN: $(KO)/arch/riscv/boot/Image $(B)/skinkmax.dtb $(OS)/Makefile 
 
 clean:
 	rm -rf $(KO) $(OSO) $(B)/root $(B)/root.stamp $(B)/skinkmax.dtb $(B)/SKINKMAX.BIN \
-		$(B)/card.img $(RTB) $(RES) $(MB) $(MR) $(B)/bootlog $(B)/dash-build
+		$(B)/card.img $(RTB) $(RES) $(MB) $(MR) $(B)/bootlog $(B)/dash-build $(B)/ppp-build
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
 	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.built
 

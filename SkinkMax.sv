@@ -50,7 +50,13 @@ assign VIDEO_ARY = (!ar) ? 12'd3 : 12'd0;
 
 `include "build_id.v" 
 localparam CONF_STR = {
-	"SkinkMax;;",
+	// Field 1, UART: the OSD's UART menu, its PPP mode the link Skink Max's
+	// pppd makes (sw/linux/root/etc/ppp). One speed, so the menu can't
+	// pick one Skink Max's pppd isn't at: 3,000,000, which is divisor 2
+	// of the ARM side's 100 MHz at both ends, 3.125 Mbaud. The MiSTer's
+	// pppd takes only the standard rates, and none of them comes to
+	// divisor 1
+	"SkinkMax;UART3000000;",
 	"-;",
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"-;",

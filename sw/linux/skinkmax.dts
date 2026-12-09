@@ -121,6 +121,21 @@
 			reg = <0x0 0x10007000 0x0 0x18>;
 		};
 
+		// The serial port to the MiSTer's ARM side, for PPP
+		// (rtl/skinkmax_uart.sv): DesignWare APB UART's registers, for
+		// the kernel's 8250_dw. Its divisor counts the ARM side's 100 MHz,
+		// as that side's own UART does. No busy-detect interrupt, so the
+		// 16550-compatible flag.
+		serial@10008000 {
+			compatible = "snps,dw-apb-uart";
+			reg = <0x0 0x10008000 0x0 0x100>;
+			interrupts-extended = <&plic 7>;
+			clock-frequency = <100000000>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			snps,uart-16550-compatible;
+		};
+
 		// Set up by OpenSBI's console (sw/opensbi/skinkmax/console.c)
 		framebuffer@60000000 {
 			compatible = "simple-framebuffer";

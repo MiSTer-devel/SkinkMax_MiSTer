@@ -35,13 +35,19 @@ fi
 chmod 600 $seed
 dd if=/dev/urandom of=$seed count=1 bs=512 2>/dev/null
 
-# Who's logged in, which login and getty keep: empty at each start
-# (utmp(5))
-mkdir -p /var/run
+# Who's logged in, which login and getty keep (utmp(5)), and the locks
+# on serial ports (pppd's): /run is a new tmpfs each start, so they start
+# empty
+mkdir -p /run/lock
 : >/var/run/utmp
 
 # The kernel's log and the DDR3 port's counters into the bring-up log
 bootlog
+
+# The network: pppd, to the MiSTer's own pppd over the serial port, once
+# its OSD's UART menu is at PPP (etc/ppp/peers/mister). It runs on in the
+# background, and tries again until it's connected.
+pppd call mister
 
 # A login prompt on the console, run again each time the session ends
 # (ubase's respawn). getty makes /dev/tty1 the controlling terminal of a

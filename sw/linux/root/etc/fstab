@@ -1,9 +1,12 @@
 # /etc/fstab: the filesystems rc.init mounts, by mount -a (fstab(5)). The
 # kernel mounts the root and /dev (devtmpfs); /proc goes first, from
-# rc.init.
+# rc.init. /run holds what's only for this boot (pid files, locks, who's
+# logged in), as the FHS 3.0 has it; /var/run and /var/lock are
+# links into it.
 #
 # <file system>  <dir>  <type>  <options>          <dump>  <pass>
 /dev/mmcblk0p2   /      ext4    defaults           0       1
 proc             /proc  proc    defaults           0       0
 sysfs            /sys   sysfs   defaults           0       0
 tmpfs            /tmp   tmpfs   mode=1777,nosuid   0       0
+tmpfs            /run   tmpfs   mode=0755,nosuid   0       0
