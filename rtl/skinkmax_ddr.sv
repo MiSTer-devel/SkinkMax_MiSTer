@@ -57,6 +57,15 @@ module skinkmax_ddr
 	input      [63:0] lsu_wr_cmd_data,
 	output reg        lsu_wr_rsp_valid = 0,
 
+	// What it's doing, each a clock, for the counters (skinkmax_memstat)
+	output            stat_fetch_refill,  // an instruction-cache refill starts
+	output            stat_data_refill,   // a data-cache refill starts
+	output            stat_writeback,     // a write-back starts
+	output            stat_fetch_wait,    // the instruction cache waits on a refill
+	output            stat_data_wait,     // the data cache waits on one
+	output            stat_wb_wait,       // a write-back waits or runs
+	output            stat_busy,          // a transfer of any kind runs
+
 	// MiSTer's DDRAM port
 	input             DDRAM_BUSY,
 	output      [7:0] DDRAM_BURSTCNT,
@@ -104,6 +113,17 @@ assign fetch_rsp_valid  = state == READ_DATA && DDRAM_DOUT_READY && to_fetch;
 assign lsu_rd_rsp_valid = state == READ_DATA && DDRAM_DOUT_READY && !to_fetch;
 assign fetch_rsp_data   = DDRAM_DOUT;
 assign lsu_rd_rsp_data  = DDRAM_DOUT;
+
+// A cache waits from its command until its last beat: the command is held
+// until granted, and then the read is in flight
+wire reading = state == READ_REQ || state == READ_DATA;
+assign stat_fetch_refill = grant_fetch;
+assign stat_data_refill  = grant_lsu;
+assign stat_writeback    = grant_wb;
+assign stat_fetch_wait   = fetch_cmd_valid || (reading && to_fetch);
+assign stat_data_wait    = lsu_rd_cmd_valid || (reading && !to_fetch);
+assign stat_wb_wait      = lsu_wr_cmd_valid || state == BURST_WR;
+assign stat_busy         = state != IDLE;
 
 always @(posedge clk) begin
 	lsu_wr_rsp_valid <= 0;

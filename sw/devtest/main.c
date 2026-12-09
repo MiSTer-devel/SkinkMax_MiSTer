@@ -14,10 +14,19 @@
 //  4. The sound: the FIFO's level, a write to a full FIFO dropped, and
 //     4096 frames played in order (the testbench checks each) at 48 kHz by
 //     mtime, fed on the interrupt.
+//  5. The DDR3 port's counters (rtl/skinkmax_memstat.sv), against what
+//     the data cache must do: DCACHE bytes, 64-byte lines, write-back
+//     (rtl/vexii/generate.sh). Reading 64 KB a word a line while the cache
+//     is full of dirty lines refills 1024 lines and writes back all the
+//     cache's (256 lines at 16 KB); then writing 64 KB refills 1024 more
+//     and writes back the written lines that don't fit (768 at 16 KB). Which line a set gives up isn't fixed, so a
+//     line or two may stay longer than it would by age: the counts are
+//     allowed a few either way. CYCLES against the CPU's own mcycle.
 //
 // On the board: the time as MiSTer sent it, the keyboard's start-up with
-// Main_MiSTer answering, the sound's rate over 10 s, a tone, then 30 s of
-// whatever is typed, moved or pressed, printed.
+// Main_MiSTer answering, the sound's rate over 10 s, the counters' test
+// (with the DDR3's real wait per refill), a tone, then 30 s of whatever is
+// typed, moved or pressed, printed.
 #include <stdint.h>
 #include "log.h"
 #include "skinkmax.h"
@@ -70,6 +79,11 @@
 #define SND_CTRL   ((volatile uint64_t *)(SND + 0x10))
 #define SND_MARK   ((volatile uint64_t *)(SND + 0x18))
 #define SND_PLAYED ((volatile uint64_t *)(SND + 0x20))
+
+#define MEMSTAT    0x10009000ul
+#define MS(i)      (*(volatile uint64_t *)(MEMSTAT + 8 * (i)))
+enum { CYCLES, FETCH_REFILLS, FETCH_WAIT, DATA_REFILLS, DATA_WAIT, WRITEBACKS, WRITEBACK_WAIT,
+       REFILL_WAIT, BUSY, NSTAT };
 
 static int failures;
 static uint64_t hz;
@@ -398,6 +412,80 @@ static void watch(void)
 }
 #endif
 
+// ---- 5. The DDR3 port's counters ----
+
+#define LINE   64
+#define SWEEP  65536
+#define DCACHE (16 * 1024)   // the data cache's size, as rtl/vexii/generate.sh makes it
+#define SWEEP_LINES  (SWEEP / LINE)
+#define DCACHE_LINES (DCACHE / LINE)
+static uint8_t sweep_a[SWEEP] __attribute__((aligned(LINE)));
+static uint8_t sweep_b[SWEEP] __attribute__((aligned(LINE)));
+static uint8_t sweep_c[SWEEP] __attribute__((aligned(LINE)));
+
+static void stats(uint64_t *s)
+{
+	for (int i = 0; i < NSTAT; i++) s[i] = MS(i);
+}
+
+static int near(uint64_t got, uint64_t want, uint64_t slack)
+{
+	return got + slack >= want && got <= want + slack;
+}
+
+static void test_memstat(void)
+{
+	log_printf("5. The DDR3 port's counters\n");
+	uint64_t s0[NSTAT], s1[NSTAT], d[NSTAT];
+	uint64_t sum = 0;
+
+	// B written a word a line: the data cache ends full of B's lines, all
+	// dirty (read again, they'd come back clean)
+	for (int i = 0; i < SWEEP; i += LINE) *(volatile uint64_t *)&sweep_b[i] = (uint64_t)i;
+
+	stats(s0);
+	uint64_t x0 = MS(CYCLES);
+	uint64_t c0 = skinkmax_cycles();
+	for (int i = 0; i < SWEEP; i += LINE) sum += *(volatile uint64_t *)&sweep_a[i];
+	uint64_t x1 = MS(CYCLES);
+	uint64_t c1 = skinkmax_cycles();
+	stats(s1);
+	for (int i = 0; i < NSTAT; i++) d[i] = s1[i] - s0[i];
+	log_printf("  reading 64 KB: %llu data refills, %llu write-backs, %llu cycles\n",
+	           (unsigned long long)d[DATA_REFILLS], (unsigned long long)d[WRITEBACKS],
+	           (unsigned long long)d[CYCLES]);
+	check("a refill a line, a few either way", near(d[DATA_REFILLS], SWEEP_LINES, 6));
+	check("the cache's lines written back, a few either way", near(d[WRITEBACKS], DCACHE_LINES, 6));
+	// CYCLES read just before mcycle at both ends
+	log_printf("  CYCLES counted %llu, mcycle %llu\n", (unsigned long long)(x1 - x0),
+	           (unsigned long long)(c1 - c0));
+	check("CYCLES counts with mcycle", near(x1 - x0, c1 - c0, 16));
+	check("each refill waited at least its 8 beats", d[DATA_WAIT] >= 8 * d[DATA_REFILLS]);
+	check("REFILL_WAIT covers both caches' waits, and no more",
+	      d[REFILL_WAIT] >= d[DATA_WAIT] && d[REFILL_WAIT] >= d[FETCH_WAIT] &&
+	          d[REFILL_WAIT] <= d[DATA_WAIT] + d[FETCH_WAIT]);
+	check("BUSY covers the refills' and write-backs' transfers",
+	      d[BUSY] >= 8 * (d[DATA_REFILLS] + d[WRITEBACKS]) && d[BUSY] <= d[CYCLES]);
+	if (d[DATA_REFILLS])
+		log_printf("  a data refill waited %llu.%02llu cycles on average\n",
+		           (unsigned long long)(d[DATA_WAIT] / d[DATA_REFILLS]),
+		           (unsigned long long)(d[DATA_WAIT] * 100 / d[DATA_REFILLS] % 100));
+
+	// C written a word a line: each write refills its line; A's lines are
+	// clean, so only C's own lines, pushed out, are written back
+	stats(s0);
+	for (int i = 0; i < SWEEP; i += LINE) *(volatile uint64_t *)&sweep_c[i] = (uint64_t)i;
+	stats(s1);
+	for (int i = 0; i < NSTAT; i++) d[i] = s1[i] - s0[i];
+	log_printf("  writing 64 KB: %llu data refills, %llu write-backs\n",
+	           (unsigned long long)d[DATA_REFILLS], (unsigned long long)d[WRITEBACKS]);
+	check("a refill a line, a few either way", near(d[DATA_REFILLS], SWEEP_LINES, 6));
+	check("the written lines that don't fit written back, a few either way",
+	      near(d[WRITEBACKS], SWEEP_LINES - DCACHE_LINES, 12));
+	check("WRITEBACK_WAIT at least 8 beats each", d[WRITEBACK_WAIT] >= 8 * d[WRITEBACKS]);
+	(void)sum;
+}
+
 int main(void)
 {
 	hz = skinkmax_timebase();
@@ -408,6 +496,7 @@ int main(void)
 	test_input();
 #endif
 	test_sound();
+	test_memstat();
 #ifndef DEVTEST_SIM
 	tone();
 	watch();

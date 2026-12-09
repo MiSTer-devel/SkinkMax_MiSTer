@@ -369,6 +369,9 @@ assign ld_done  = wr_done && wr_who == W_LD;
 assign rp_done  = wr_done && wr_who == W_RP;
 assign log_done = wr_done && wr_who == W_LOG;
 
+wire stat_fetch_refill, stat_data_refill, stat_writeback, stat_fetch_wait, stat_data_wait,
+     stat_wb_wait, stat_busy;
+
 skinkmax_ddr ddr
 (
 	.clk(clk),
@@ -395,6 +398,13 @@ skinkmax_ddr ddr
 	.lsu_wr_cmd_address(lsu_wr_cmd_address),
 	.lsu_wr_cmd_data(lsu_wr_cmd_data),
 	.lsu_wr_rsp_valid(lsu_wr_rsp_valid),
+	.stat_fetch_refill(stat_fetch_refill),
+	.stat_data_refill(stat_data_refill),
+	.stat_writeback(stat_writeback),
+	.stat_fetch_wait(stat_fetch_wait),
+	.stat_data_wait(stat_data_wait),
+	.stat_wb_wait(stat_wb_wait),
+	.stat_busy(stat_busy),
 	.DDRAM_BUSY(DDRAM_BUSY),
 	.DDRAM_BURSTCNT(DDRAM_BURSTCNT),
 	.DDRAM_ADDR(DDRAM_ADDR),
@@ -482,22 +492,22 @@ assign irq = {24'd0, uart_irq, sound_irq, input_irq, kbd_irq, rtc_irq, spi_irq, 
 // ---- The devices on the dev port, a 4K page each ----
 
 localparam [3:0] PAGE_RTC = 3, PAGE_KBD = 4, PAGE_INPUT = 5, PAGE_SOUND = 6, PAGE_RNG = 7,
-                 PAGE_UART = 8;
+                 PAGE_UART = 8, PAGE_MEMSTAT = 9;
 wire [3:0] page = dev_offset[15:12];
 reg  [3:0] page_was;
 always @(posedge clk) if (dev_sel) page_was <= page;
 
-// Pages 9 to 15 have nothing: they read 0 and answer an error
-wire [63:0] rtc_rdata, kbd_rdata, input_rdata, sound_rdata, rng_rdata, uart_rdata;
-wire        rtc_error, kbd_error, input_error, sound_error, rng_error, uart_error;
+// Pages 10 to 15 have nothing: they read 0 and answer an error
+wire [63:0] rtc_rdata, kbd_rdata, input_rdata, sound_rdata, rng_rdata, uart_rdata, memstat_rdata;
+wire        rtc_error, kbd_error, input_error, sound_error, rng_error, uart_error, memstat_error;
 assign dev_rdata = page_was == PAGE_RTC ? rtc_rdata : page_was == PAGE_KBD ? kbd_rdata
                  : page_was == PAGE_INPUT ? input_rdata : page_was == PAGE_SOUND ? sound_rdata
                  : page_was == PAGE_RNG ? rng_rdata : page_was == PAGE_UART ? uart_rdata
-                 : 64'd0;
+                 : page_was == PAGE_MEMSTAT ? memstat_rdata : 64'd0;
 assign dev_error = page_was == PAGE_RTC ? rtc_error : page_was == PAGE_KBD ? kbd_error
                  : page_was == PAGE_INPUT ? input_error : page_was == PAGE_SOUND ? sound_error
                  : page_was == PAGE_RNG ? rng_error : page_was == PAGE_UART ? uart_error
-                 : 1'b1;
+                 : page_was == PAGE_MEMSTAT ? memstat_error : 1'b1;
 
 skinkmax_rtc #(.CLK_HZ(CLK_HZ)) rtc
 (
@@ -606,6 +616,23 @@ skinkmax_uart #(.CLK_HZ(CLK_HZ)) uart
 	.uart_txd(uart_txd),
 	.uart_rts_n(uart_rts_n),
 	.uart_dtr_n(uart_dtr_n)
+);
+
+skinkmax_memstat memstat
+(
+	.clk(clk),
+	.sel(dev_sel && page == PAGE_MEMSTAT),
+	.write(io_cmd_write),
+	.offset(dev_offset[6:0]),
+	.rdata(memstat_rdata),
+	.rerror(memstat_error),
+	.fetch_refill(stat_fetch_refill),
+	.data_refill(stat_data_refill),
+	.writeback(stat_writeback),
+	.fetch_wait(stat_fetch_wait),
+	.data_wait(stat_data_wait),
+	.wb_wait(stat_wb_wait),
+	.busy(stat_busy)
 );
 
 // ---- The card ----

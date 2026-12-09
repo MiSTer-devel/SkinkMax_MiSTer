@@ -10,7 +10,8 @@
 //   0x1000_2000  the card's SPI controller (skinkmax_spi)
 //   0x1000_3000  the devices on the dev port, a 4K page each: the clock,
 //   -0x1000_FFFF the keyboard, the mouse and pads, the sound, the random
-//                number generator, the serial port (skinkmax_soc)
+//                number generator, the serial port, the DDR3 port's
+//                counters (skinkmax_soc)
 //   0x6000_0000  the SDRAM, 128 MB (skinkmax_sdram)
 //
 // The log: each byte written goes into a strip at the top of the DDR3
@@ -72,7 +73,7 @@ module skinkmax_io
 	input      [63:0] spi_rdata,
 	input             spi_error,
 
-	// The devices from 0x1000_3000 to 0x1000_7FFF
+	// The devices from 0x1000_3000 to 0x1000_FFFF
 	output            dev_sel,
 	output     [15:0] dev_offset,
 	input      [63:0] dev_rdata,
