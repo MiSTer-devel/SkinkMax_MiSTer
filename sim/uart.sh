@@ -1,0 +1,19 @@
+#!/bin/sh
+# Builds and runs the serial port's own testbench (sim/tb_uart.sv).
+#   sim/uart.sh          SEED=n repeats a run's random noise (it's printed)
+# Needs Verilator 5 with --timing, as sim/run.sh.
+set -e
+cd "$(dirname "$0")/.."
+V=${VERILATOR:-$HOME/oss-cad-suite/bin/verilator}
+OBJ=sim/obj_dir-uart
+SRC="rtl/skinkmax_uart.sv sim/tb_uart.sv"
+if [ ! -x $OBJ/Vtb_uart ] || [ -n "$(find $SRC -newer $OBJ/Vtb_uart)" ]; then
+	mkdir -p $OBJ
+	# shellcheck disable=SC2086
+	$V --binary --timing -j 8 -O3 -Wno-fatal -Wno-lint -Wno-style \
+		--top-module tb_uart --Mdir $OBJ -o Vtb_uart $SRC >$OBJ/build.log 2>&1 ||
+		{ tail -30 $OBJ/build.log; exit 1; }
+fi
+SEED=${SEED:-$(( $(od -An -N2 -tu2 /dev/urandom) + 1 ))}
+echo "seed $SEED" >&2
+exec $OBJ/Vtb_uart +verilator+seed+$SEED
