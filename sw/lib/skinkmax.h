@@ -1,5 +1,6 @@
 // Skink Max bring-up: the hardware the test programs touch.
-// See rtl/skinkmax_io.sv, rtl/skinkmax_clint.sv and rtl/skinkmax_video.sv.
+// See rtl/skinkmax_io.sv, rtl/skinkmax_clint.sv, rtl/skinkmax_video.sv and
+// rtl/skinkmax_spi.sv.
 #ifndef SKINKMAX_H
 #define SKINKMAX_H
 
@@ -27,6 +28,25 @@
 #define VIDEO_XRGB8888 2u
 #define VIDEO_DOUBLED  4u
 #define VIDEO_ON       8u
+
+// The card's SPI controller (rtl/skinkmax_spi.sv), SiFive's registers
+#define SPI_BASE      0x10002000ul
+#define SPI_SCKDIV    ((volatile uint32_t *)(SPI_BASE + 0x00))
+#define SPI_SCKMODE   ((volatile uint32_t *)(SPI_BASE + 0x04))
+#define SPI_CSDEF     ((volatile uint32_t *)(SPI_BASE + 0x14))
+#define SPI_CSMODE    ((volatile uint32_t *)(SPI_BASE + 0x18))
+#define SPI_FMT       ((volatile uint32_t *)(SPI_BASE + 0x40))
+#define SPI_TXDATA    ((volatile uint32_t *)(SPI_BASE + 0x48))
+#define SPI_RXDATA    ((volatile uint32_t *)(SPI_BASE + 0x4C))
+#define SPI_TXMARK    ((volatile uint32_t *)(SPI_BASE + 0x50))
+#define SPI_RXMARK    ((volatile uint32_t *)(SPI_BASE + 0x54))
+#define SPI_IE        ((volatile uint32_t *)(SPI_BASE + 0x70))
+#define SPI_IP        ((volatile uint32_t *)(SPI_BASE + 0x74))
+#define SPI_CSMODE_AUTO 0u
+#define SPI_CSMODE_HOLD 2u
+#define SPI_CSMODE_OFF  3u
+#define SPI_RX_EMPTY    (1u << 31)
+#define SPI_TX_FULL     (1u << 31)
 
 #define VIDEO_STATUS_VBLANK   1u    // set as each vblank starts; write 1 to clear
 #define VIDEO_STATUS_IN_VBL   2u
