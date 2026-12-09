@@ -15,5 +15,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_sound.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_rng.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_uart.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_memstat.sv
+set_global_assignment -name QIP_FILE rtl/opl3/opl3.qip
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_opl3.sv
 set_global_assignment -name SDC_FILE SkinkMax.sdc
 set_global_assignment -name SYSTEMVERILOG_FILE SkinkMax.sv

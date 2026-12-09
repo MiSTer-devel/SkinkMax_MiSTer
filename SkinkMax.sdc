@@ -2,12 +2,13 @@ derive_pll_clocks
 derive_clock_uncertainty
 
 # core specific constraints
-# The PLL's three clocks never time against each other: every crossing
+# The PLL's four clocks never time against each other: every crossing
 # goes through a synchroniser or a Gray-coded FIFO (rtl/skinkmax_cdc.sv;
 # hps_io's video_calc and sys_top's pll_hdmi_adj in MiSTer's framework).
 #   general[0]  clk_sys, 70 MHz: the CPU, the DDR3 port
 #   general[1]  clk_vid, 25 MHz: 640x480's pixels
 #   general[2]  clk_mem, 116.67 MHz: the SDRAM, with the chip's clock
+#   general[3]  clk_opl, 12.727 MHz: the OPL3 (rtl/skinkmax_opl3.sv)
 create_generated_clock -name sdram_pin_clk -invert \
     -source [get_pins {emu|pll|pll_inst|altera_pll_i|general[2].gpll~PLL_OUTPUT_COUNTER|divclk}] \
     [get_ports {SDRAM_CLK}]
@@ -16,7 +17,8 @@ set_clock_groups -asynchronous \
     -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}] \
     -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[1].gpll~PLL_OUTPUT_COUNTER|divclk}] \
     -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[2].gpll~PLL_OUTPUT_COUNTER|divclk \
-                        sdram_pin_clk}]
+                        sdram_pin_clk}] \
+    -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[3].gpll~PLL_OUTPUT_COUNTER|divclk}]
 
 # The SDRAM (rtl/skinkmax_sdram.sv): Alliance's AS4C32M16SB, -7, its
 # datasheet's (Rev 1.2, March 2020) Table 16, CAS latency 3, as Skink 2's

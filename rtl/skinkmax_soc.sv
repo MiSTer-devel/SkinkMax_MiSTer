@@ -10,8 +10,9 @@
 // copy of the program, kept in block RAM, goes back into RAM on every
 // reset, so a reboot starts it again.
 //
-// Three clocks: clk (the CPU and the DDR3), clk_mem (the SDRAM) and clk_vid
-// (the pixels), unrelated as far as anything here is concerned.
+// Four clocks: clk (the CPU and the DDR3), clk_mem (the SDRAM), clk_vid
+// (the pixels) and clk_opl (the OPL3), unrelated as far as anything here is
+// concerned.
 
 module skinkmax_soc
 #(
@@ -21,6 +22,7 @@ module skinkmax_soc
 	input             clk,
 	input             clk_mem,
 	input             clk_vid,
+	input             clk_opl,
 	input             reset,
 
 	// MiSTer's loader (hps_io), program bytes for RAM
@@ -80,9 +82,9 @@ module skinkmax_soc
 	input      [15:0] analog_l [6],
 	input      [15:0] analog_r [6],
 
-	// The sound, signed
-	output     [15:0] audio_l,
-	output     [15:0] audio_r,
+	// The sound and the OPL3, summed, signed
+	output reg [15:0] audio_l = 0,
+	output reg [15:0] audio_r = 0,
 
 	// The picture, clk_vid's
 	output            HBlank,
@@ -298,7 +300,7 @@ wire        video_sel, video_error;
 wire        spi_sel, spi_error, spi_irq;
 wire [10:0] spi_offset;
 wire [63:0] spi_rdata;
-wire        dev_sel, dev_error;
+wire        dev_sel, dev_error, dev_busy;
 wire [15:0] dev_offset;
 wire [63:0] dev_rdata;
 wire [11:0] video_offset;
@@ -340,6 +342,7 @@ skinkmax_io #(.TIMEBASE_HZ(CLK_HZ)) io
 	.dev_offset(dev_offset),
 	.dev_rdata(dev_rdata),
 	.dev_error(dev_error),
+	.dev_busy(dev_busy),
 	.video_sel(video_sel),
 	.video_offset(video_offset),
 	.video_rdata(video_rdata),
@@ -485,29 +488,31 @@ assign {SDRAM_DQMH, SDRAM_DQML} = sd_dqm;
 
 // Device interrupts, the PLIC's sources: 1 the video's vblank, 2 the card's
 // SPI controller, 3 the clock's alarm, 4 the keyboard, 5 the mouse and
-// pads, 6 the sound, 7 the serial port
-wire video_irq, rtc_irq, kbd_irq, input_irq, sound_irq, uart_irq;
-assign irq = {24'd0, uart_irq, sound_irq, input_irq, kbd_irq, rtc_irq, spi_irq, video_irq};
+// pads, 6 the sound, 7 the serial port, 8 the OPL3's timers
+wire video_irq, rtc_irq, kbd_irq, input_irq, sound_irq, uart_irq, opl3_irq;
+assign irq = {23'd0, opl3_irq, uart_irq, sound_irq, input_irq, kbd_irq, rtc_irq, spi_irq, video_irq};
 
 // ---- The devices on the dev port, a 4K page each ----
 
 localparam [3:0] PAGE_RTC = 3, PAGE_KBD = 4, PAGE_INPUT = 5, PAGE_SOUND = 6, PAGE_RNG = 7,
-                 PAGE_UART = 8, PAGE_MEMSTAT = 9;
+                 PAGE_UART = 8, PAGE_MEMSTAT = 9, PAGE_OPL3 = 10;
 wire [3:0] page = dev_offset[15:12];
 reg  [3:0] page_was;
 always @(posedge clk) if (dev_sel) page_was <= page;
 
-// Pages 10 to 15 have nothing: they read 0 and answer an error
-wire [63:0] rtc_rdata, kbd_rdata, input_rdata, sound_rdata, rng_rdata, uart_rdata, memstat_rdata;
-wire        rtc_error, kbd_error, input_error, sound_error, rng_error, uart_error, memstat_error;
+// Pages 11 to 15 have nothing: they read 0 and answer an error
+wire [63:0] rtc_rdata, kbd_rdata, input_rdata, sound_rdata, rng_rdata, uart_rdata, memstat_rdata, opl3_rdata;
+wire        rtc_error, kbd_error, input_error, sound_error, rng_error, uart_error, memstat_error, opl3_error;
 assign dev_rdata = page_was == PAGE_RTC ? rtc_rdata : page_was == PAGE_KBD ? kbd_rdata
                  : page_was == PAGE_INPUT ? input_rdata : page_was == PAGE_SOUND ? sound_rdata
                  : page_was == PAGE_RNG ? rng_rdata : page_was == PAGE_UART ? uart_rdata
-                 : page_was == PAGE_MEMSTAT ? memstat_rdata : 64'd0;
+                 : page_was == PAGE_MEMSTAT ? memstat_rdata : page_was == PAGE_OPL3 ? opl3_rdata
+                 : 64'd0;
 assign dev_error = page_was == PAGE_RTC ? rtc_error : page_was == PAGE_KBD ? kbd_error
                  : page_was == PAGE_INPUT ? input_error : page_was == PAGE_SOUND ? sound_error
                  : page_was == PAGE_RNG ? rng_error : page_was == PAGE_UART ? uart_error
-                 : page_was == PAGE_MEMSTAT ? memstat_error : 1'b1;
+                 : page_was == PAGE_MEMSTAT ? memstat_error : page_was == PAGE_OPL3 ? opl3_error
+                 : 1'b1;
 
 skinkmax_rtc #(.CLK_HZ(CLK_HZ)) rtc
 (
@@ -561,6 +566,8 @@ skinkmax_input input_
 	.analog_r(analog_r)
 );
 
+wire [15:0] pcm_l, pcm_r, opl3_l, opl3_r;
+
 skinkmax_sound #(.CLK_HZ(CLK_HZ[31:0])) sound
 (
 	.clk(clk),
@@ -573,9 +580,41 @@ skinkmax_sound #(.CLK_HZ(CLK_HZ[31:0])) sound
 	.rdata(sound_rdata),
 	.rerror(sound_error),
 	.irq(sound_irq),
-	.left(audio_l),
-	.right(audio_r)
+	.left(pcm_l),
+	.right(pcm_r)
 );
+
+wire        opl3_busy;
+assign dev_busy = dev_offset[15:12] == PAGE_OPL3 && opl3_busy;
+
+skinkmax_opl3 opl3
+(
+	.clk(clk),
+	.clk_opl(clk_opl),
+	.reset(cpu_reset),
+	.sel(dev_sel && page == PAGE_OPL3),
+	.write(io_cmd_write),
+	.offset(dev_offset[11:0]),
+	.wdata(io_cmd_data),
+	.mask(io_cmd_mask),
+	.rdata(opl3_rdata),
+	.rerror(opl3_error),
+	.busy(opl3_busy),
+	.irq(opl3_irq),
+	.left(opl3_l),
+	.right(opl3_r)
+);
+
+// The two summed, held at the ends of 16 bits
+wire signed [16:0] mix_l = $signed(pcm_l) + $signed(opl3_l);
+wire signed [16:0] mix_r = $signed(pcm_r) + $signed(opl3_r);
+function [15:0] clamp(input signed [16:0] s);
+	clamp = s[16] == s[15] ? s[15:0] : s[16] ? 16'h8000 : 16'h7FFF;
+endfunction
+always @(posedge clk) begin
+	audio_l <= clamp(mix_l);
+	audio_r <= clamp(mix_r);
+end
 
 wire rng_noise;
 skinkmax_rng_noise rng_noise_

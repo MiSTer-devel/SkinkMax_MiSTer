@@ -151,16 +151,18 @@ hps_io #(.CONF_STR(CONF_STR), .PS2DIV(2500), .PS2WE(1)) hps_io
 // clk_sys: the CPU and everything on its buses, the DDR3 port included.
 // clk_vid: 640x480's pixel clock.
 // clk_mem: the SDRAM's, 116.67 MHz (skinkmax_sdram's TCK_PS).
+// clk_opl: the OPL3's, 12.727 MHz (rtl/opl3's CLK_FREQ).
 localparam CLK_HZ = 70_000_000;
 
-wire clk_sys, clk_vid, clk_mem;
+wire clk_sys, clk_vid, clk_mem, clk_opl;
 pll pll
 (
 	.refclk(CLK_50M),
 	.rst(0),
 	.outclk_0(clk_sys),
 	.outclk_1(clk_vid),
-	.outclk_2(clk_mem)
+	.outclk_2(clk_mem),
+	.outclk_3(clk_opl)
 );
 
 wire reset = RESET | status[0] | buttons[1];
@@ -177,6 +179,7 @@ skinkmax_soc #(.CLK_HZ(CLK_HZ)) soc
 	.clk(clk_sys),
 	.clk_mem(clk_mem),
 	.clk_vid(clk_vid),
+	.clk_opl(clk_opl),
 	.reset(reset),
 
 	.ioctl_download(ioctl_download),

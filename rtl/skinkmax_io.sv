@@ -11,7 +11,7 @@
 //   0x1000_3000  the devices on the dev port, a 4K page each: the clock,
 //   -0x1000_FFFF the keyboard, the mouse and pads, the sound, the random
 //                number generator, the serial port, the DDR3 port's
-//                counters (skinkmax_soc)
+//                counters, the OPL3 (skinkmax_soc)
 //   0x6000_0000  the SDRAM, 128 MB (skinkmax_sdram)
 //
 // The log: each byte written goes into a strip at the top of the DDR3
@@ -78,6 +78,7 @@ module skinkmax_io
 	output     [15:0] dev_offset,
 	input      [63:0] dev_rdata,
 	input             dev_error,
+	input             dev_busy,     // hold the access: dev_offset's device can't take it yet
 
 	// The video registers (skinkmax_video)
 	output            video_sel,
@@ -125,6 +126,7 @@ reg sd_orphan = 0;
 assign cmd_ready = !(is_log && cmd_write && lstate != L_IDLE)
                 && !(is_sdram && sd_full)
                 && !(is_video && cmd_write && !sd_done)
+                && !(is_dev && dev_busy)
                 && !sd_wait;
 wire take = cmd_valid && cmd_ready;
 
