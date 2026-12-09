@@ -152,9 +152,16 @@ $(LL)/compiler-rt/CMakeLists.txt: $(B)/compiler-rt-$(LLVM_VER).src.tar.xz $(B)/c
 $(B)/sinit/sinit: $(B)/sinit/.cloned $(LIBC)
 	$(MAKE) -C $(B)/sinit $(UMAKE) LDFLAGS="-s -static $(ULDFLAGS)" >/dev/null
 
+# sbase's patches, patches/sbase, on a clean checkout of its commit
+$(B)/sbase/.patched: $(B)/sbase/.cloned $(wildcard patches/sbase/*.patch)
+	git -C $(B)/sbase checkout -q -- .
+	for p in $(sort $(wildcard patches/sbase/*.patch)); do \
+		git -C $(B)/sbase apply $(CURDIR)/$$p || exit 1; done
+	touch $@
+
 # sbase's scripts/make (its make, for OpenBSD's sake) is linked without
 # LDFLAGS, so the linker's flags go in CC
-$(B)/sbase/.built: $(B)/sbase/.cloned $(LIBC)
+$(B)/sbase/.built: $(B)/sbase/.patched $(LIBC)
 	$(MAKE) -C $(B)/sbase -j$(JOBS) $(UMAKE) CC="$(UCC) $(ULDFLAGS) -Qunused-arguments" \
 		CFLAGS=-O2 LDFLAGS=-s PREFIX=/usr >/dev/null
 	touch $@
@@ -302,7 +309,7 @@ clean:
 	rm -rf $(KO) $(OSO) $(B)/root $(B)/root.stamp $(B)/skinkmax.dtb $(B)/SKINKMAX.BIN \
 		$(B)/card.img $(RTB) $(RES) $(MB) $(MR) $(B)/bootlog $(B)/dash-build
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
-	rm -f $(B)/sbase/.built $(B)/ubase/.built
+	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.built
 
 # ---- The card ----
 

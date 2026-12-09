@@ -1,5 +1,20 @@
 # /etc/profile, which sh reads as a login shell starts (dash(1)).
 export PATH=/usr/sbin:/usr/bin
-# The prompt: the system's name, taken now, and the directory, each time
-export PS1="$(hostname):\$PWD# "
+#
+# The prompt, as Debian's root prompt in bash shows it, user@host:dir# ,
+# the user and host in bright green, the directory in bright blue
+# (console_codes(4): SGR 1, 32, 34, 0), as Skink 2's. PS1's parameters
+# are expanded each time it's shown, so $PWD follows cd; the host's name
+# is the one rc.init set from /etc/hostname. The escape byte by echo,
+# built in, whose \0num is the byte of octal num (POSIX's echo, XSI).
+# When dash gets libedit, each escape goes between two \001s, as Skink 2's
+# are, so libedit counts no columns for them (editline(3), EL_PROMPT_ESC).
+e=$(echo '\033')
+PS1="$e[1;32m${USER:-root}@$(uname -n)$e[0m:$e[1;34m\${PWD}$e[0m# "
+unset e
+#
+# ls in colour on the terminal, as Ubuntu's ~/.bashrc has it: directories
+# bright blue, links bright cyan, programs bright green, and the rest of
+# GNU ls's colours (sbase's ls, --color, patches/sbase/01-ls-colour.patch).
+alias ls='ls --color=auto'
 umask 022

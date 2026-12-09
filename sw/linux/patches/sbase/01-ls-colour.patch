@@ -1,0 +1,641 @@
+ls --color[=WHEN], as GNU's ls has it (coreutils 9.1): always, yes or
+force; never, no or none; auto, tty or if-tty, for a terminal; cut short
+where that leaves one meaning. Names are coloured by LS_COLORS, as
+dircolors(1) writes it, two-letter types and *.ext patterns, with its
+escapes; or, unset, by GNU's own colours, for a terminal dircolors knows
+(TERM) or with COLORTERM set. Its escape sequences are written just as
+GNU's writes them, the reset before the first and after each, cl where a
+name may run past the line's end, and links' targets coloured, and
+missing ones, only where GNU's looks at them. It's taken among the
+options before the operands, as sbase has no long options.
+
+Skink 2's patch (skink2-os, ports/sbase/patches/11-ls-colour.patch, where
+sbase-check compared it with GNU ls 9.1), moved onto sbase's own ls.c:
+Skink 2's sat on its 16-bit patches (far memory), which this machine
+doesn't need.
+
+--- a/ls.c
++++ b/ls.c
+@@ -6,12 +6,16 @@
+ #endif
+ 
+ #include <dirent.h>
++#include <errno.h>
++#include <fnmatch.h>
+ #include <grp.h>
+ #include <pwd.h>
++#include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <time.h>
++#include <sys/ioctl.h>
+ #include <unistd.h>
+ 
+ #include "utf.h"
+@@ -58,8 +62,332 @@
+ static char sort = 0;
+ static int showdirs;
+ 
++/*
++ * --color: names coloured as GNU's ls colours them, coreutils 9.1's: the
++ * colours of LS_COLORS, as dircolors(1) writes it, or its own, and its
++ * escape sequences written just as it writes them.
++ */
++enum {
++	C_LEFT, C_RIGHT, C_END, C_RESET, C_NORM, C_FILE, C_DIR, C_LINK,
++	C_FIFO, C_SOCK, C_BLK, C_CHR, C_MISSING, C_ORPHAN, C_EXEC, C_DOOR,
++	C_SETUID, C_SETGID, C_STICKY, C_OTHER_WRITABLE,
++	C_STICKY_OTHER_WRITABLE, C_CAP, C_MULTIHARDLINK, C_CLR_TO_EOL,
++	NCOLOURS
++};
++
++struct seq {
++	const char *s;
++	size_t len;
++};
++
++struct ext {
++	struct seq ext, seq;
++	struct ext *next;
++};
++
++static const char colourname[NCOLOURS][3] = {
++	"lc", "rc", "ec", "rs", "no", "fi", "di", "ln", "pi", "so", "bd",
++	"cd", "mi", "or", "ex", "do", "su", "sg", "st", "ow", "tw", "ca",
++	"mh", "cl"
++};
++
++/* Its own: none for no, fi, ec, mi, or, ca and mh. */
++#define SEQ(s) { s, sizeof(s) - 1 }
++#define NOSEQ { NULL, 0 }
++static struct seq colours[NCOLOURS] = {
++	SEQ("\033["), SEQ("m"), NOSEQ, SEQ("0"), NOSEQ, NOSEQ,
++	SEQ("01;34"), SEQ("01;36"), SEQ("33"), SEQ("01;35"), SEQ("01;33"),
++	SEQ("01;33"), NOSEQ, NOSEQ, SEQ("01;32"), SEQ("01;35"),
++	SEQ("37;41"), SEQ("30;43"), SEQ("37;44"), SEQ("34;42"),
++	SEQ("30;42"), NOSEQ, NOSEQ, SEQ("\033[K")
++};
++
++/* The terminals it colours for when LS_COLORS isn't set: dircolors'
++ * TERM lines, coreutils 9.1's dircolors.hin. */
++static const char *const colourterms[] = {
++	"Eterm", "ansi", "*color*", "con[0-9]*x[0-9]*", "cons25", "console",
++	"cygwin", "*direct*", "dtterm", "gnome", "hurd", "jfbterm",
++	"konsole", "kterm", "linux", "linux-c", "mlterm", "putty", "rxvt*",
++	"screen*", "st", "terminator", "tmux*", "vt100", "xterm*"
++};
++
++static struct ext *exts;     /* LS_COLORS' *.ext ones, the last first */
++static int colour;           /* names coloured */
++static int colourused;       /* a colour's been written */
++static int lntarget;         /* ln=target: a link coloured as its target */
++static int statsfiles;       /* a listing's files looked at past their type */
++static int listing;          /* a directory's entries being written */
++static int checklinks;       /* links' targets looked at for colours */
++static size_t linelen = 80;  /* the line's width, for cl */
++
+ static void ls(const char *, const struct entry *, int);
+ 
++static int
++coloured(int i)
++{
++	const struct seq *q = &colours[i];
++
++	return !(q->len == 0 ||
++	         (q->len == 1 && q->s[0] == '0') ||
++	         (q->len == 2 && q->s[0] == '0' && q->s[1] == '0'));
++}
++
++static void putseq(const struct seq *);
++
++/* What follows a name: ec, or lc, rs and rc. */
++static void
++endcolour(void)
++{
++	if (colours[C_END].s) {
++		putseq(&colours[C_END]);
++	} else {
++		putseq(&colours[C_LEFT]);
++		putseq(&colours[C_RESET]);
++		putseq(&colours[C_RIGHT]);
++	}
++}
++
++/* A sequence written; before the first, what follows a name, so what
++ * came before is ended. */
++static void
++putseq(const struct seq *q)
++{
++	if (!colourused) {
++		colourused = 1;
++		endcolour();
++	}
++	fwrite(q->s, 1, q->len, stdout);
++}
++
++static void
++normalcolour(void)
++{
++	if (colour && coloured(C_NORM)) {
++		putseq(&colours[C_LEFT]);
++		putseq(&colours[C_NORM]);
++		putseq(&colours[C_RIGHT]);
++	}
++}
++
++/* An escape of LS_COLORS', at *src, written to *dest, up to its end, ':'
++ * or the string's, or '=' for an extension's: \a \b \e \f \n \r
++ * \t \v, \? DEL, \_ a space, \nnn in octal, \xhh in hex, \c
++ * itself, ^c its control character, ^? DEL. 0 if it's broken. */
++static int
++colourstring(char **dest, const char **src, int equals, size_t *len)
++{
++	const char *p = *src;
++	char *q = *dest;
++	unsigned char num;
++	int digits;
++
++	*len = 0;
++	for (;;) {
++		if (*p == ':' || *p == '\0' || (*p == '=' && equals))
++			break;
++		if (*p == '^') {
++			p++;
++			if (*p >= '@' && *p <= '~')
++				*q++ = *p++ & 037;
++			else if (*p == '?')
++				*q++ = 127, p++;
++			else
++				return 0;
++		} else if (*p == '\\') {
++			p++;
++			if (*p >= '0' && *p <= '7') {
++				for (num = 0; *p >= '0' && *p <= '7'; p++)
++					num = (num << 3) + (*p - '0');
++				*q++ = num;
++			} else if (*p == 'x' || *p == 'X') {
++				p++;
++				for (num = 0, digits = 1; digits; ) {
++					if (*p >= '0' && *p <= '9')
++						num = (num << 4) + (*p++ - '0');
++					else if (*p >= 'a' && *p <= 'f')
++						num = (num << 4) + (*p++ - 'a' + 10);
++					else if (*p >= 'A' && *p <= 'F')
++						num = (num << 4) + (*p++ - 'A' + 10);
++					else
++						digits = 0;
++				}
++				*q++ = num;
++			} else if (*p == '\0') {
++				return 0;
++			} else {
++				switch (*p) {
++				case 'a': num = '\a'; break;
++				case 'b': num = '\b'; break;
++				case 'e': num = 033; break;
++				case 'f': num = '\f'; break;
++				case 'n': num = '\n'; break;
++				case 'r': num = '\r'; break;
++				case 't': num = '\t'; break;
++				case 'v': num = '\v'; break;
++				case '?': num = 127; break;
++				case '_': num = ' '; break;
++				default: num = *p; break;
++				}
++				*q++ = num;
++				p++;
++			}
++		} else {
++			*q++ = *p++;
++		}
++		++*len;
++	}
++	*dest = q;
++	*src = p;
++	return 1;
++}
++
++/* LS_COLORS read: two-letter names and *.ext ones, each =its sequence,
++ * split by ':'. Not set, or empty, and colour's only for a terminal
++ * dircolors knows, or with COLORTERM set. Broken, and nothing's
++ * coloured. */
++static void
++readcolours(void)
++{
++	const char *p = getenv("LS_COLORS"), *t;
++	char *buf, label[3];
++	struct ext *e;
++	size_t i;
++	int ok = 1;
++
++	if (!p || !*p) {
++		t = getenv("COLORTERM");
++		if (t && *t)
++			return;
++		t = getenv("TERM");
++		if (t && *t)
++			for (i = 0; i < LEN(colourterms); i++)
++				if (!fnmatch(colourterms[i], t, 0))
++					return;
++		colour = 0;
++		return;
++	}
++	buf = estrdup(p);
++	while (ok && *p) {
++		if (*p == ':') {
++			p++;
++		} else if (*p == '*') {
++			e = emalloc(sizeof(*e));
++			e->next = exts;
++			exts = e;
++			p++;
++			e->ext.s = buf;
++			ok = colourstring(&buf, &p, 1, &e->ext.len) && *p++ == '=';
++			if (ok) {
++				e->seq.s = buf;
++				ok = colourstring(&buf, &p, 0, &e->seq.len);
++			}
++		} else {
++			label[0] = *p++;
++			if (!(label[1] = *p)) {
++				ok = 0;
++				break;
++			}
++			p++;
++			label[2] = '\0';
++			if (*p++ != '=') {
++				ok = 0;
++				break;
++			}
++			for (i = 0; i < NCOLOURS; i++)
++				if (!strcmp(label, colourname[i]))
++					break;
++			if (i < NCOLOURS) {
++				colours[i].s = buf;
++				ok = colourstring(&buf, &p, 0, &colours[i].len);
++			} else {
++				ok = 0;
++			}
++			/* As GNU's, for a name it doesn't know or a broken
++			 * sequence. */
++			if (!ok)
++				weprintf("unrecognized prefix: '%s'\n", label);
++		}
++	}
++	if (!ok) {
++		weprintf("unparsable value for LS_COLORS environment variable\n");
++		colour = 0;
++	}
++	if (colours[C_LINK].len == 6 && !memcmp(colours[C_LINK].s, "target", 6))
++		lntarget = 1;
++}
++
++static int
++tolowerascii(int c)
++{
++	return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : (unsigned char)c;
++}
++
++/* The colour of a name, of a file of mode `mode` and `nlink` links;
++ * `linkok` 1, or 0 for a link whose target isn't there, or -1 for a
++ * target that isn't there. NULL for none. */
++static const struct seq *
++colourof(const char *name, mode_t mode, nlink_t nlink, int linkok)
++{
++	const struct seq *q;
++	struct ext *e;
++	size_t len, i;
++	int type;
++
++	if (linkok == -1 && coloured(C_MISSING))
++		type = C_MISSING;
++	else if (S_ISREG(mode)) {
++		type = C_FILE;
++		if ((mode & S_ISUID) && coloured(C_SETUID))
++			type = C_SETUID;
++		else if ((mode & S_ISGID) && coloured(C_SETGID))
++			type = C_SETGID;
++		else if ((mode & (S_IXUSR | S_IXGRP | S_IXOTH)) && coloured(C_EXEC))
++			type = C_EXEC;
++		else if (nlink > 1 && coloured(C_MULTIHARDLINK))
++			type = C_MULTIHARDLINK;
++	} else if (S_ISDIR(mode)) {
++		type = C_DIR;
++		if ((mode & S_ISVTX) && (mode & S_IWOTH) &&
++		    coloured(C_STICKY_OTHER_WRITABLE))
++			type = C_STICKY_OTHER_WRITABLE;
++		else if ((mode & S_IWOTH) && coloured(C_OTHER_WRITABLE))
++			type = C_OTHER_WRITABLE;
++		else if ((mode & S_ISVTX) && coloured(C_STICKY))
++			type = C_STICKY;
++	} else if (S_ISLNK(mode))
++		type = C_LINK;
++	else if (S_ISFIFO(mode))
++		type = C_FIFO;
++	else if (S_ISSOCK(mode))
++		type = C_SOCK;
++	else if (S_ISBLK(mode))
++		type = C_BLK;
++	else if (S_ISCHR(mode))
++		type = C_CHR;
++	else
++		type = C_ORPHAN;
++
++	/* A file's extension, matched without case. */
++	e = NULL;
++	if (type == C_FILE) {
++		len = strlen(name);
++		for (e = exts; e; e = e->next) {
++			if (e->ext.len > len)
++				continue;
++			for (i = 0; i < e->ext.len; i++)
++				if (tolowerascii(name[len - e->ext.len + i]) !=
++				    tolowerascii(e->ext.s[i]))
++					break;
++			if (i == e->ext.len)
++				break;
++		}
++	}
++	if (type == C_LINK && !linkok && (lntarget || coloured(C_ORPHAN)))
++		type = C_ORPHAN;
++	q = e ? &e->seq : &colours[type];
++	return q->s ? q : NULL;
++}
++
+ static void
+ mkent(struct entry *ent, char *path, int dostat, int follow)
+ {
+@@ -116,20 +444,81 @@
+ 	return "";
+ }
+ 
+-static void
++static size_t
+ printname(const char *name)
+ {
+ 	const char *c;
+ 	Rune r;
+-	size_t l;
++	size_t l, n = 0;
+ 
+ 	for (c = name; *c; c += l) {
+ 		l = chartorune(&r, c);
+-		if (!qflag || isprintrune(r))
++		if (!qflag || isprintrune(r)) {
+ 			fwrite(c, 1, l, stdout);
+-		else
++			n += l;
++		} else {
+ 			putchar('?');
++			n++;
++		}
++	}
++	return n;
++}
++
++/* A name, in its colour, starting at column `col`; then what follows a
++ * name, and cl if it might run past the line's end. How many bytes it
++ * was, the colours not counted. */
++static size_t
++printcolour(const char *name, const struct seq *q, size_t col)
++{
++	size_t len;
++
++	if (q) {
++		if (coloured(C_NORM)) {
++			putseq(&colours[C_LEFT]);
++			putseq(&colours[C_RIGHT]);
++		}
++		putseq(&colours[C_LEFT]);
++		putseq(q);
++		putseq(&colours[C_RIGHT]);
++	}
++	len = printname(name);
++	if (q || coloured(C_NORM)) {
++		endcolour();
++		if (linelen && col / linelen != (col + len - 1) / linelen)
++			putseq(&colours[C_CLR_TO_EOL]);
+ 	}
++	return len;
++}
++
++/* Whether a link's target was looked at, and is there, as GNU's has it:
++ * for its colour, or for -l with -F. */
++static int
++linkok(const struct entry *ent)
++{
++	return (checklinks || (lflag && Fflag)) && ent->tmode != 0;
++}
++
++/* An entry's name, coloured if names are. */
++static size_t
++printentname(const struct entry *ent, size_t col)
++{
++	mode_t mode = ent->mode;
++
++	nlink_t nlink = ent->nlink;
++	int ok;
++
++	if (!colour)
++		return printname(ent->name);
++	ok = S_ISLNK(ent->mode) ? linkok(ent) : 1;
++	if (lntarget && S_ISLNK(mode) && ok)
++		mode = ent->tmode;
++	/* A directory's file that GNU's doesn't stat, as nothing it does
++	 * needs more than the type its directory gives: that type alone. */
++	if (listing && S_ISREG(mode) && !statsfiles) {
++		mode = S_IFREG;
++		nlink = 1;
++	}
++	return printcolour(ent->name, colourof(ent->name, mode, nlink, ok), col);
+ }
+ 
+ static void
+@@ -142,10 +531,15 @@
+ 	char *fmt, buf[BUFSIZ], pwname[_SC_LOGIN_NAME_MAX],
+ 	     grname[_SC_LOGIN_NAME_MAX], mode[] = "----------";
+ 
++	int col = 0;
++	size_t w;
++
++	normalcolour();
+ 	if (iflag)
+-		printf("%lu ", (unsigned long)ent->ino);
++		col = printf("%lu ", (unsigned long)ent->ino);
+ 	if (!lflag) {
+-		printname(ent->name);
++		/* As GNU's, at column 0 for cl, the inode number not counted. */
++		printentname(ent, 0);
+ 		puts(indicator(ent->mode));
+ 		return;
+ 	}
+@@ -199,22 +593,29 @@
+ 		strftime(buf, sizeof(buf), fmt, tm);
+ 	else
+ 		snprintf(buf, sizeof(buf), "%lld", (long long)(ent->t.tv_sec));
+-	printf("%s %4ld %-8.8s %-8.8s ", mode, (long)ent->nlink, pwname, grname);
++	col += printf("%s %4ld %-8.8s %-8.8s ", mode, (long)ent->nlink, pwname, grname);
+ 
+ 	if (S_ISBLK(ent->mode) || S_ISCHR(ent->mode))
+-		printf("%4u, %4u ", major(ent->rdev), minor(ent->rdev));
++		col += printf("%4u, %4u ", major(ent->rdev), minor(ent->rdev));
+ 	else if (hflag)
+-		printf("%10s ", humansize(ent->size));
++		col += printf("%10s ", humansize(ent->size));
+ 	else
+-		printf("%10lu ", (unsigned long)ent->size);
+-	printf("%s ", buf);
+-	printname(ent->name);
++		col += printf("%10lu ", (unsigned long)ent->size);
++	col += printf("%s ", buf);
++	w = printentname(ent, col);
+ 	fputs(indicator(ent->mode), stdout);
+ 	if (S_ISLNK(ent->mode)) {
+ 		if ((len = readlink(ent->name, buf, sizeof(buf) - 1)) < 0)
+ 			eprintf("readlink %s:", ent->name);
+ 		buf[len] = '\0';
+-		printf(" -> %s%s", buf, indicator(ent->tmode));
++		fputs(" -> ", stdout);
++		if (colour)
++			printcolour(buf, colourof(buf, linkok(ent) ? ent->tmode : 0,
++			            ent->nlink, linkok(ent) ? 0 : -1),
++			            col + w + 4);
++		else
++			fputs(buf, stdout);
++		fputs(indicator(ent->tmode), stdout);
+ 	}
+ 	putchar('\n');
+ }
+@@ -268,7 +669,7 @@
+ 
+ 		ents = ereallocarray(ents, ++n, sizeof(*ents));
+ 		mkent(&ents[n - 1], estrdup(d->d_name), Fflag || iflag ||
+-		    lflag || pflag || Rflag || sort, Lflag);
++		    lflag || pflag || Rflag || sort || colour, Lflag);
+ 	}
+ 
+ 	closedir(dp);
+@@ -281,8 +682,10 @@
+ 		printname(dir->name);
+ 		puts(":");
+ 	}
++	listing = 1;
+ 	for (i = 0; i < n; i++)
+ 		output(&ents[i]);
++	listing = 0;
+ 
+ 	if (Rflag) {
+ 		if (snprintf(prefix, PATH_MAX, "%s%s/", path, dir->name) >=
+@@ -362,14 +765,66 @@
+ static void
+ usage(void)
+ {
+-	eprintf("usage: %s [-1AacdFfHhiLlnpqRrtUu] [file ...]\n", argv0);
++	eprintf("usage: %s [--color[=when]] [-1AacdFfHhiLlnpqRrtUu] [file ...]\n", argv0);
++}
++
++/* --color[=WHEN]: always, yes or force; never, no or none; auto, tty or
++ * if-tty, colour if the output's a terminal; none, always. As GNU's, a
++ * WHEN may be cut short where that leaves one meaning. */
++static void
++coloropt(const char *arg)
++{
++	static const char *const whens[] = {
++		"always", "yes", "force", "never", "no", "none",
++		"auto", "tty", "if-tty"
++	};
++	size_t i, n = strlen(arg);
++	int found = -1;
++
++	if (arg[0] == '\0') {
++		found = 0;
++	} else {
++		for (i = 0; i < LEN(whens); i++) {
++			if (!strcmp(arg, whens[i])) {
++				found = i;
++				break;
++			}
++			if (!strncmp(arg, whens[i], n)) {
++				if (found != -1 && found / 3 != (int)i / 3)
++					usage();
++				if (found == -1)
++					found = i;
++			}
++		}
++	}
++	if (found == -1)
++		usage();
++	colour = found < 3 || (found >= 6 && isatty(1));
+ }
+ 
+ int
+ main(int argc, char *argv[])
+ {
+ 	struct entry ent, *dents, *fents;
++	struct winsize ws;
++	const char *p;
++	char *end;
++	unsigned long width;
+ 	size_t i, ds, fs;
++	int j, k;
++
++	/* --color, among the options before the operands, taken out. */
++	for (j = 1; j < argc && argv[j][0] == '-' && argv[j][1]; j++) {
++		if (!strcmp(argv[j], "--"))
++			break;
++		if (!strcmp(argv[j], "--color") || !strncmp(argv[j], "--color=", 8)) {
++			coloropt(argv[j][7] ? argv[j] + 8 : "");
++			for (k = j; k < argc; k++)
++				argv[k] = argv[k + 1];
++			argc--;
++			j--;
++		}
++	}
+ 
+ 	tree = ereallocarray(NULL, PATH_MAX, sizeof(*tree));
+ 
+@@ -447,6 +902,29 @@
+ 		usage();
+ 	} ARGEND
+ 
++	if (colour) {
++		readcolours();
++		/* The line's width: the terminal's; or COLUMNS, a number in C's
++		 * bases, 0 or one too big for none; or 80. */
++		if (isatty(1) && ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) {
++			linelen = ws.ws_col;
++		} else if ((p = getenv("COLUMNS")) && *p) {
++			errno = 0;
++			width = strtoul(p, &end, 0);
++			if (*end || *p == '-' || *p == '+' || *p == ' ')
++				weprintf("ignoring invalid width in environment variable COLUMNS: '%s'\n", p);
++			else
++				linelen = errno == ERANGE || width > SIZE_MAX ? 0 : width;
++		}
++	}
++	checklinks = colour && (coloured(C_ORPHAN) ||
++	             (coloured(C_EXEC) && lntarget) ||
++	             (coloured(C_MISSING) && lflag));
++	/* GNU's looks at a directory's files past their type for -l, -t and
++	 * -S, -F, and colours by their modes (gobble_file()). */
++	statsfiles = lflag || sort || Fflag || coloured(C_EXEC) ||
++	             coloured(C_SETUID) || coloured(C_SETGID) || coloured(C_CAP);
++
+ 	switch (argc) {
+ 	case 0: /* fallthrough */
+ 		*--argv = ".", ++argc;
+@@ -487,5 +965,13 @@
+ 		free(dents);
+ 	}
+ 
++	/* The colours left as they were, if lc and rc aren't the usual. */
++	if (colour && colourused &&
++	    !(colours[C_LEFT].len == 2 && !memcmp(colours[C_LEFT].s, "\033[", 2) &&
++	      colours[C_RIGHT].len == 1 && colours[C_RIGHT].s[0] == 'm')) {
++		putseq(&colours[C_LEFT]);
++		putseq(&colours[C_RIGHT]);
++	}
++
+ 	return (fshut(stdout, "<stdout>") | ret);
+ }
