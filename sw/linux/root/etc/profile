@@ -1,17 +1,23 @@
 # /etc/profile, which sh reads as a login shell starts (dash(1)).
 export PATH=/usr/sbin:/usr/bin
 #
+# Command lines edited as emacs edits text, with history and Tab
+# completing, by libedit (dash's set -o emacs).
+set -o emacs
+#
 # The prompt, as Debian's root prompt in bash shows it, user@host:dir# ,
 # the user and host in bright green, the directory in bright blue
-# (console_codes(4): SGR 1, 32, 34, 0), as Skink 2's. PS1's parameters
-# are expanded each time it's shown, so $PWD follows cd; the host's name
-# is the one rc.init set from /etc/hostname. The escape byte by echo,
-# built in, whose \0num is the byte of octal num (POSIX's echo, XSI).
-# When dash gets libedit, each escape goes between two \001s, as Skink 2's
-# are, so libedit counts no columns for them (editline(3), EL_PROMPT_ESC).
+# (console_codes(4): SGR 1, 32, 34, 0), as Skink 2's. Each escape is
+# between two \001s, which libedit sends as they are and counts no columns
+# for (editline(3), EL_PROMPT_ESC, which dash sets to \001), so it knows
+# where the line it edits begins. PS1's parameters are expanded each time
+# it's shown, so $PWD follows cd; the host's name is the one rc.init set
+# from /etc/hostname. The two bytes by echo, built in, whose \0num is the
+# byte of octal num (POSIX's echo, XSI).
 e=$(echo '\033')
-PS1="$e[1;32m${USER:-root}@$(uname -n)$e[0m:$e[1;34m\${PWD}$e[0m# "
-unset e
+s=$(echo '\001')
+PS1="$s$e[1;32m$s${USER:-root}@$(uname -n)$s$e[0m$s:$s$e[1;34m$s\${PWD}$s$e[0m$s# "
+unset e s
 #
 # ls in colour on the terminal, as Ubuntu's ~/.bashrc has it: directories
 # bright blue, links bright cyan, programs bright green, and the rest of

@@ -33,16 +33,19 @@
 #     port's counters in the bring-up log. pppd makes the network's link
 #     to the MiSTer over the serial port, after /sbin/pppfresh (pppfresh.c)
 #     has made sure the MiSTer's end is a fresh one; /run is a tmpfs, with
-#     /var/run and /var/lock in it.
+#     /var/run and /var/lock in it. ncurses is the curses and terminfo
+#     library, with its database and programs (clear, reset, tput...); dash
+#     edits its command lines with libedit, on it.
 #   musl, from the checkout in $(MUSL) (~/musl by default), built out of its
 #     tree; its compiler runtime is LLVM's compiler-rt builtins (no libgcc),
 #     built from the release matching Debian 12's clang-19
 #
 # Downloads are pinned: the kernel by its SHA-256 from kernel.org's
 # sha256sums.asc, OpenSBI, sinit, sbase, ubase, dash and pppd by their
-# commits (dash's, its v0.5.13.6 release; pppd's, v2.5.5), compiler-rt and
-# LLVM's CMake modules by the SHA-256 of the release files whose signatures
-# (LLVM's release-keys.asc, Tobias Hieta's key) checked good.
+# commits (dash's, its v0.5.13.6 release; pppd's, v2.5.5), ncurses and
+# libedit as below, compiler-rt and LLVM's CMake modules by the SHA-256 of
+# the release files whose signatures (LLVM's release-keys.asc, Tobias
+# Hieta's key) checked good.
 # Everything builds with Clang and
 # LLVM's tools, version 15 or later (LLVM_SUFFIX picks one, -19 by default as
 # Debian 12 names them): riscv64-unknown-elf's linker can't link the kernel's
@@ -75,6 +78,16 @@ UBASE_URL    := https://git.suckless.org/ubase
 UBASE_COMMIT := e8249b49ca3e02032dece5e0cdac3d236667a6d9
 DASH_URL     := https://git.kernel.org/pub/scm/utils/dash/dash.git
 DASH_COMMIT  := 0a896bfccbefdd5e79ae8ef6061f7e17e20c03f4
+# ncurses, by the SHA-256 of the release whose signature (Thomas Dickey's
+# key, the same in GNU's keyring and on invisible-island.net) checked good;
+# libedit, which has none, by the SHA-256 of the release whose files are
+# Skink 2's, every one the same
+NCURSES_VER := 6.6
+NCURSES_URL := https://ftp.gnu.org/gnu/ncurses/ncurses-$(NCURSES_VER).tar.gz
+NCURSES_SHA := 355b4cbbed880b0381a04c46617b7656e362585d52e9cf84a67e2009b749ff11
+LIBEDIT_VER := 20260512-3.1
+LIBEDIT_URL := https://thrysoee.dk/editline/libedit-$(LIBEDIT_VER).tar.gz
+LIBEDIT_SHA := 432d5e7ea8b0116dd39f2eca7bc11d0eed77faa6b77ea526ace89907c23ea4a0
 PPP_URL      := https://github.com/ppp-project/ppp.git
 PPP_COMMIT   := 4dc474cacfa045d1ee1b10c388d8c864e3ed3b30
 
@@ -96,10 +109,14 @@ TRIPLE := riscv64-unknown-linux-musl
 TARGET := --target=$(TRIPLE) -march=rv64imafdc_zicsr_zifencei -mabi=lp64d
 BUILTINS := $(RES)/lib/$(TRIPLE)/libclang_rt.builtins.a
 LIBC := $(MR)/usr/lib/libc.so
-# The compiler for programs on the card, and what it links with
-UCC := clang$(LLVM_SUFFIX) $(TARGET) --sysroot=$(MR) -resource-dir=$(RES)
+# The compiler for programs on the card, and what it links with. musl's
+# stdc-predef.h (__STDC_ISO_10646__ and the others) goes in first, as GCC
+# puts it in on Linux; Clang 19 doesn't for this target.
+UCC := clang$(LLVM_SUFFIX) $(TARGET) --sysroot=$(MR) -resource-dir=$(RES) -include stdc-predef.h
 ULDFLAGS := -rtlib=compiler-rt -unwindlib=none -fuse-ld=lld$(LLVM_SUFFIX)
 UMAKE := CC="$(UCC)" AR=llvm-ar$(LLVM_SUFFIX) RANLIB=llvm-ranlib$(LLVM_SUFFIX)
+# For builds whose linking drops LDFLAGS, or flags it doesn't know (libtool)
+UCCL := $(UCC) $(ULDFLAGS) -Qunused-arguments
 
 all: $(B)/SKINKMAX.BIN
 
@@ -134,6 +151,19 @@ $(eval $(call clone,sbase,$(SBASE_URL),$(SBASE_COMMIT)))
 $(eval $(call clone,ubase,$(UBASE_URL),$(UBASE_COMMIT)))
 $(eval $(call clone,dash,$(DASH_URL),$(DASH_COMMIT)))
 $(eval $(call clone,ppp,$(PPP_URL),$(PPP_COMMIT)))
+
+# ncurses and libedit, released as tarballs
+$(B)/dl/ncurses-$(NCURSES_VER).tar.gz:
+	@mkdir -p $(@D)
+	curl -sSfL -o $@.part $(NCURSES_URL)
+	echo "$(NCURSES_SHA)  $@.part" | sha256sum -c --quiet
+	mv $@.part $@
+
+$(B)/dl/libedit-$(LIBEDIT_VER).tar.gz:
+	@mkdir -p $(@D)
+	curl -sSfL -o $@.part $(LIBEDIT_URL)
+	echo "$(LIBEDIT_SHA)  $@.part" | sha256sum -c --quiet
+	mv $@.part $@
 
 # compiler-rt, and the CMake modules it shares with the rest of LLVM
 $(B)/%-$(LLVM_VER).src.tar.xz:
@@ -178,14 +208,65 @@ $(B)/ubase/.built: $(B)/ubase/.cloned $(LIBC)
 		LDFLAGS="-s $(ULDFLAGS)" >/dev/null
 	touch $@
 
+# ncurses, the curses and terminfo library, into the sysroot for programs
+# to build with, and into build/ncurses-root for the card, as Arch Linux
+# has it: one wide-character library with terminfo's part in it, its
+# headers in /usr/include, and libncurses, libtinfo and libcurses its other
+# names, so a program's configure finds it by any of them. No C++ binding,
+# as there's no C++ library here. Its tic, for the terminfo database, is
+# built for this machine, by BUILD_CC.
+NCURSES_CONFIGURE := --host=riscv64-linux-musl --build=$(shell cc -dumpmachine) \
+	--prefix=/usr --with-shared --with-normal --without-debug --without-cxx \
+	--without-cxx-binding --without-ada --without-tests --enable-widec \
+	--enable-overwrite --enable-pc-files --with-pkg-config-libdir=/usr/lib/pkgconfig \
+	--with-default-terminfo-dir=/usr/share/terminfo \
+	--with-terminfo-dirs=/usr/share/terminfo --with-manpage-format=normal \
+	--disable-stripping
+$(MR)/usr/lib/libncursesw.so: $(B)/dl/ncurses-$(NCURSES_VER).tar.gz $(LIBC)
+	rm -rf $(B)/ncurses-$(NCURSES_VER) $(B)/ncurses-build $(B)/ncurses-root
+	tar -C $(B) -xf $<
+	mkdir -p $(B)/ncurses-build
+	cd $(B)/ncurses-build && $(B)/ncurses-$(NCURSES_VER)/configure $(NCURSES_CONFIGURE) \
+		$(UMAKE) CFLAGS=-O2 LDFLAGS="$(ULDFLAGS)" BUILD_CC=cc >/dev/null
+	$(MAKE) -C $(B)/ncurses-build -j$(JOBS) >/dev/null
+	$(MAKE) -C $(B)/ncurses-build install DESTDIR=$(B)/ncurses-root >/dev/null
+	$(MAKE) -C $(B)/ncurses-build install DESTDIR=$(MR) >/dev/null
+	cd $(MR)/usr/lib && for n in ncurses tinfo curses; do \
+		ln -sf libncursesw.so lib$$n.so && ln -sf libncursesw.a lib$$n.a; done
+	touch $@
+
+# libedit, the line editor dash edits its command lines with, on ncurses;
+# into the sysroot, and build/libedit-root for the card
+$(MR)/usr/lib/libedit.so: $(B)/dl/libedit-$(LIBEDIT_VER).tar.gz $(MR)/usr/lib/libncursesw.so
+	rm -rf $(B)/libedit-$(LIBEDIT_VER) $(B)/libedit-build $(B)/libedit-root
+	tar -C $(B) -xf $<
+	mkdir -p $(B)/libedit-build
+	cd $(B)/libedit-build && $(B)/libedit-$(LIBEDIT_VER)/configure --host=riscv64-linux-musl \
+		--prefix=/usr --disable-examples CC="$(UCCL)" CFLAGS=-O2 \
+		AR=llvm-ar$(LLVM_SUFFIX) RANLIB=llvm-ranlib$(LLVM_SUFFIX) >/dev/null
+	$(MAKE) -C $(B)/libedit-build -j$(JOBS) >/dev/null
+	$(MAKE) -C $(B)/libedit-build install DESTDIR=$(B)/libedit-root >/dev/null
+	$(MAKE) -C $(B)/libedit-build install DESTDIR=$(MR) >/dev/null
+	rm -f $(MR)/usr/lib/libedit.la
+	touch $@
+
+# dash's patches, patches/dash, on a clean checkout of its commit
+$(B)/dash/.patched: $(B)/dash/.cloned $(wildcard patches/dash/*.patch)
+	git -C $(B)/dash checkout -q -- .
+	for p in $(sort $(wildcard patches/dash/*.patch)); do \
+		git -C $(B)/dash apply $(CURDIR)/$$p || exit 1; done
+	touch $@
+
 # dash's configure is made by its autogen.sh; its generators (mksyntax and
-# the others) are built for this machine, by CC_FOR_BUILD
-$(B)/dash-build/src/dash: $(B)/dash/.cloned $(LIBC)
+# the others) are built for this machine, by CC_FOR_BUILD. With libedit:
+# command lines edited with emacs's keys or vi's, history, Tab completing
+# names of files (patches/dash/01).
+$(B)/dash-build/src/dash: $(B)/dash/.patched $(MR)/usr/lib/libedit.so
 	cd $(B)/dash && ./autogen.sh >/dev/null 2>&1
 	rm -rf $(B)/dash-build
 	mkdir -p $(B)/dash-build
 	cd $(B)/dash-build && $(B)/dash/configure --host=riscv64-linux-musl CC="$(UCC)" \
-		CFLAGS=-O2 LDFLAGS="-s $(ULDFLAGS)" CC_FOR_BUILD=cc >/dev/null
+		CFLAGS=-O2 LDFLAGS="-s $(ULDFLAGS)" CC_FOR_BUILD=cc --with-libedit >/dev/null
 	$(MAKE) -C $(B)/dash-build -j$(JOBS) >/dev/null
 
 # pppd, for the link to the MiSTer's pppd (etc/ppp/peers/mister): no
@@ -234,6 +315,16 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
 	cp $(B)/ppp/pppd/pppd.8 $(B)/root/usr/share/man/man8/
 	mkdir -p $(B)/root/usr/share/doc/ppp
 	cp $(B)/ppp/LICENSE.BSD $(B)/ppp/LICENSE.GPL-2 $(B)/root/usr/share/doc/ppp/
+	cd $(B)/ncurses-root/usr && cp -P lib/lib*.so.6* lib/terminfo $(B)/root/usr/lib/ && \
+		cp -R share/. $(B)/root/usr/share/ && \
+		cp -P $$(ls -d bin/* | grep -v config) $(B)/root/usr/bin/
+	cd $(B)/libedit-root/usr && cp -P lib/libedit.so.* $(B)/root/usr/lib/ && \
+		cp -R share/. $(B)/root/usr/share/
+	llvm-strip$(LLVM_SUFFIX) --strip-unneeded $(B)/root/usr/lib/libncursesw.so.6.* \
+		$(B)/root/usr/lib/libformw.so.6.* $(B)/root/usr/lib/libmenuw.so.6.* \
+		$(B)/root/usr/lib/libpanelw.so.6.* $(B)/root/usr/lib/libedit.so.0.*
+	cd $(B)/ncurses-root/usr/bin && for f in $$(ls | grep -v config); do \
+		[ -L $$f ] || llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/$$f; done
 	cp $(LIBC) $(B)/root/usr/lib/
 	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(B)/root/usr/lib/
 	chmod 600 $(B)/root/etc/shadow
@@ -340,9 +431,11 @@ $(B)/SKINKMAX.BIN: $(KO)/arch/riscv/boot/Image $(B)/skinkmax.dtb $(OS)/Makefile 
 clean:
 	rm -rf $(KO) $(OSO) $(B)/root $(B)/root.stamp $(B)/skinkmax.dtb $(B)/SKINKMAX.BIN \
 		$(B)/card.img $(RTB) $(RES) $(MB) $(MR) $(B)/bootlog $(B)/pppfresh \
-		$(B)/dash-build $(B)/ppp-build
+		$(B)/dash-build $(B)/ppp-build \
+		$(B)/ncurses-$(NCURSES_VER) $(B)/ncurses-build $(B)/ncurses-root \
+		$(B)/libedit-$(LIBEDIT_VER) $(B)/libedit-build $(B)/libedit-root
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
-	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.built
+	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.built $(B)/dash/.patched
 
 # ---- The card ----
 

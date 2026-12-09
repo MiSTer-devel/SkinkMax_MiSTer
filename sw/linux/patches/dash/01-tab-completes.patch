@@ -1,0 +1,29 @@
+Tab completes, as NetBSD's sh has it (bin/sh/histedit.c): libedit's
+completion of a file's name, _el_fn_complete, added as rl-complete when
+the editor is made, and bound to ^I each time the editor's mode is set,
+after it, as EL_EDITOR sets the mode's keys afresh; before ~/.editrc is
+read, which can bind it otherwise.
+
+Skink 2's patch (skink2-os, ports/dash/patches/02-tab-completes.patch),
+as it was.
+
+--- a/src/histedit.c
++++ b/src/histedit.c
+@@ -116,6 +116,9 @@
+ 				if (hist)
+ 					el_set(el, EL_HIST, history, hist);
+ 				el_set(el, EL_PROMPT_ESC, getprompt, '\1');
++				el_set(el, EL_ADDFN, "rl-complete",
++				    "ReadLine compatible completion function",
++				    _el_fn_complete);
+ 			} else {
+ bad:
+ 				out2str("sh: can't initialize editing\n");
+@@ -132,6 +135,7 @@
+ 				el_set(el, EL_EDITOR, "vi");
+ 			else if (Eflag)
+ 				el_set(el, EL_EDITOR, "emacs");
++			el_set(el, EL_BIND, "^I", "rl-complete", NULL);
+ 			el_source(el, NULL);
+ 		}
+ 	} else {
