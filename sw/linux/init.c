@@ -10,7 +10,8 @@
 // tone through ALSA (timed), and after the kernel's log, 30 s of whatever's
 // typed, moved or pressed. Then the random number generator: whether
 // hw_random picked it, whether the kernel's own generator is seeded, and
-// 1 MiB from /dev/hwrng, timed.
+// 1 MiB from /dev/hwrng, timed. Then musl: /bin/hello, linked against the
+// shared C library and on its own, each run with what it prints shown.
 // Then starting again: the first boot leaves a note on the card with the
 // time and reboots; the boot after it finds the note, says how long the
 // reboot took, does the 30 s of input, and powers off.
@@ -32,6 +33,7 @@
 #include <sys/random.h>
 #include <sys/reboot.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -333,6 +335,61 @@ static void test_rng(void)
 	    t ? (unsigned long)(total * 1000 / (long)t) : 0);
 }
 
+// ---- musl ----
+
+// Runs a program with its output and errors into a pipe, and shows what it
+// printed, its exit status, and how long it took from fork to exit
+static void run_program(const char *path)
+{
+	int p[2];
+	if (pipe(p) != 0) {
+		say("musl: no pipe for %s\n", path);
+		return;
+	}
+	unsigned long t = now_ms();
+	pid_t pid = fork();
+	if (pid == 0) {
+		dup2(p[1], 1);
+		dup2(p[1], 2);
+		close(p[0]);
+		close(p[1]);
+		char *argv[] = {(char *)path, NULL}, *envp[] = {NULL};
+		execve(path, argv, envp);
+		_exit(127);
+	}
+	close(p[1]);
+	if (pid < 0) {
+		close(p[0]);
+		say("musl: fork failed for %s\n", path);
+		return;
+	}
+	static char out[2048];
+	size_t n = 0;
+	ssize_t r;
+	while (n < sizeof out - 1 && (r = read(p[0], out + n, sizeof out - 1 - n)) > 0) n += (size_t)r;
+	out[n] = 0;
+	close(p[0]);
+	int status = 0;
+	waitpid(pid, &status, 0);
+	t = now_ms() - t;
+	for (char *line = out, *nl; *line; line = nl ? nl + 1 : line + strlen(line)) {
+		nl = strchr(line, '\n');
+		if (nl) *nl = 0;
+		say("  %s\n", line);
+	}
+	if (WIFEXITED(status))
+		say("musl: %s exited with %d in %lu ms%s\n", path, WEXITSTATUS(status), t,
+		    WEXITSTATUS(status) == 127 ? " (127: it didn't start)" : "");
+	else
+		say("musl: %s was killed by signal %d after %lu ms\n", path, status & 0x7f, t);
+}
+
+static void test_musl(void)
+{
+	run_program("/bin/hello");
+	run_program("/bin/hello-static");
+}
+
 // ---- Starting again ----
 
 #define REBOOT_NOTE "/var/reboot-note"
@@ -567,6 +624,7 @@ int main(void)
 	show_input();
 	test_sound();
 	test_rng();
+	test_musl();
 
 	log_str("\n---- the kernel's log, copied by /init ----\n");
 	copy_kmsg();
