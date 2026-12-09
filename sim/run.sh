@@ -11,6 +11,7 @@
 #                model of its own; the default is in between
 #   SEED=n       repeat a run's random start (it's printed)
 #   SD=FILE      a card in the SD slot holding the image FILE (sim/sd_card.sv)
+#   SD_BAD_CRC=n the card sends block n with a wrong CRC16, once
 #
 # Needs Verilator 5 with --timing: YosysHQ's OSS CAD Suite in ~/oss-cad-suite,
 # or VERILATOR=.
@@ -45,4 +46,4 @@ CYCLES=${2:-400000000}
 SEED=${SEED:-$(( $(od -An -N2 -tu2 /dev/urandom) + 1 ))}
 echo "seed $SEED" >&2
 exec $OBJ/Vtb_soc +verilator+rand+reset+2 +verilator+seed+$SEED +rom="$ROM" +cycles="$CYCLES" +frames=sim/frames \
-	${SD:+"+sd=$SD"}
+	${SD:+"+sd=$SD"} ${SD_BAD_CRC:+"+sd_bad_crc=$SD_BAD_CRC"}

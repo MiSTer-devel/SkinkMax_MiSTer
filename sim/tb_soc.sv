@@ -27,6 +27,7 @@
 //   +frames=DIR    where frames go (default sim/frames)
 //   +cycles=N      the most clk_sys cycles to run
 //   +sd=FILE       the card's image, if there's a card
+//   +sd_bad_crc=N  the card sends block N with a wrong CRC16, once
 
 module tb_soc
 #(
@@ -138,8 +139,10 @@ assign SD_MISO = sd_present ? card_miso_back : 1'b1;
 sd_card card(.sck(card_sck), .cs_n(card_cs_n || !sd_present), .mosi(card_mosi), .miso(card_miso));
 
 initial if ($value$plusargs("sd=%s", sd_path)) begin
+	longint bad;
 	sd_present = 1;
 	card.load(sd_path);
+	if ($value$plusargs("sd_bad_crc=%d", bad)) card.bad_crc_block = bad;
 end
 
 // ---- The DDR3 ----
@@ -335,10 +338,11 @@ endtask
 // ---- The end ----
 task finish;
 	int errs;
-	errs = chip0.errors + chip1.errors + bus_fights + bad_frames + outside;
+	errs = chip0.errors + chip1.errors + bus_fights + bad_frames + outside + card.errors;
 	$display("SDRAM: chip 0 %0d errors, %0d refreshes, %0d activates; chip 1 %0d errors, %0d refreshes, %0d activates",
 	         chip0.errors, chip0.refreshes, chip0.acts, chip1.errors, chip1.refreshes, chip1.acts);
 	$display("screen: %0d frames, %0d written, %0d bad", nframes, ndumped, bad_frames);
+	if (sd_present) $display("card: %0d errors", card.errors);
 	$display("%s at cycle %0d", errs == 0 ? "PASS" : "FAIL", cycle);
 	$finish;
 endtask
