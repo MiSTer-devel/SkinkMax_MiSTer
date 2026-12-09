@@ -703,6 +703,21 @@ $(HOST_LUA): $(B)/dl/lua-$(LUA_VER).tar.gz
 	tar -C $(B)/lua-host --strip-components=1 -xf $<
 	$(MAKE) -C $(B)/lua-host posix >/dev/null
 
+# Lua for the card: lua and luac, looking for modules under /usr, not
+# /usr/local. Its prompt edits lines with libedit, which lua loads itself
+# when it starts (its own way: LUA_READLINELIB names the library). Its
+# library and headers into the sysroot, for programs that embed it; into
+# build/lua-root
+$(B)/lua-root/usr/bin/lua: $(B)/dl/lua-$(LUA_VER).tar.gz $(LIBC)
+	rm -rf $(B)/lua-$(LUA_VER) $(B)/lua-root
+	tar -C $(B) -xf $<
+	sed -i 's|^#define LUA_ROOT\t"/usr/local/"$$|#define LUA_ROOT\t"/usr/"|' $(B)/lua-$(LUA_VER)/src/luaconf.h
+	grep -q '^#define LUA_ROOT.*"/usr/"$$' $(B)/lua-$(LUA_VER)/src/luaconf.h
+	$(MAKE) -C $(B)/lua-$(LUA_VER) linux CC="$(UCCL)" AR="llvm-ar$(LLVM_SUFFIX) rcu" \
+		RANLIB=llvm-ranlib$(LLVM_SUFFIX) MYCFLAGS='-DLUA_READLINELIB=\"libedit.so.0\"' >/dev/null
+	$(MAKE) -C $(B)/lua-$(LUA_VER) install INSTALL_TOP=$(B)/lua-root/usr >/dev/null
+	$(MAKE) -C $(B)/lua-$(LUA_VER) install INSTALL_TOP=$(MR)/usr >/dev/null
+
 $(APK_SRC)/meson.build: $(B)/dl/apk-tools-$(APK_VER).tar.gz
 	rm -rf $(APK_SRC)
 	tar -C $(B) -xf $<
@@ -764,6 +779,18 @@ $(B)/pkg/alsa-utils.stamp: $(B)/alsa-utils-root/usr/bin/aplay
 	cd $(B)/pkg/alsa-utils/usr && llvm-strip$(LLVM_SUFFIX) $$(find bin sbin -type f ! -name '*.sh')
 	touch $@
 $(eval $(call package,alsa-utils,$(ALSA_UTILS_VER)-r0,ALSA's utilities,GPL-2.0-or-later,https://www.alsa-project.org))
+
+# Lua: lua and luac, stripped, their manual pages, and the empty
+# directories its modules go in
+$(B)/pkg/lua.stamp: $(B)/lua-root/usr/bin/lua
+	rm -rf $(B)/pkg/lua
+	mkdir -p $(B)/pkg/lua/usr/share/man/man1 $(B)/pkg/lua/usr/share/lua/$(basename $(LUA_VER)) \
+		$(B)/pkg/lua/usr/lib/lua/$(basename $(LUA_VER))
+	cp -R $(B)/lua-root/usr/bin $(B)/pkg/lua/usr/
+	cp $(B)/lua-root/usr/man/man1/lua.1 $(B)/lua-root/usr/man/man1/luac.1 $(B)/pkg/lua/usr/share/man/man1/
+	llvm-strip$(LLVM_SUFFIX) $(B)/pkg/lua/usr/bin/lua $(B)/pkg/lua/usr/bin/luac
+	touch $@
+$(eval $(call package,lua,$(LUA_VER)-r0,The Lua programming language,MIT,https://www.lua.org))
 
 $(REPO)/Packages.adb: $(PACKAGES) $(APK_HOST)
 	$(APK_HOST) mkndx --allow-untrusted --output $@ --sign-key $(APK_KEY) $(PACKAGES)
@@ -1019,7 +1046,8 @@ clean:
 		$(B)/alsa-utils-$(ALSA_UTILS_VER) $(B)/alsa-utils-build $(B)/alsa-utils-root \
 		$(B)/alsa-tools-$(ALSA_TOOLS_VER) $(B)/sbiload-build $(B)/alsa-tools-root \
 		$(B)/openssl-$(OPENSSL_VER) $(B)/openssl-root \
-		$(APK_SRC) $(B)/apk-build $(B)/apk-root $(B)/apk-host $(B)/pkg $(B)/repo $(B)/lua-host
+		$(APK_SRC) $(B)/apk-build $(B)/apk-root $(B)/apk-host $(B)/pkg $(B)/repo $(B)/lua-host \
+		$(B)/lua-$(LUA_VER) $(B)/lua-root
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
 	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.patched $(B)/ubase/.built $(B)/dash/.patched
 
