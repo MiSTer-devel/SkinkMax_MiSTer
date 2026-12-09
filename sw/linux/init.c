@@ -1,4 +1,4 @@
-// Skink Max bring-up step 4: the first program Linux runs, /sbin/init on
+// Skink Max bring-up steps 4 and 5: the first program Linux runs, /sbin/init on
 // the card's root filesystem. Built against the kernel's own nolibc
 // (tools/include/nolibc), so it needs no C library.
 //
@@ -6,15 +6,23 @@
 // FPU, then the card: what the root is, a count of boots kept on it, a read
 // of /test/data.bin checked against its CRC-32 (made by Python's zlib when
 // the card was built), and a write read back after the cache is dropped.
+// Then step 5's devices: the clock's time, the input devices, 5 s of a
+// tone through ALSA (timed), and after the kernel's log, 30 s of whatever's
+// typed, moved or pressed.
 // Then it copies the kernel's log into the bring-up log (0x1000_0000,
 // rtl/skinkmax_io.sv) through /dev/mem: the log has OpenSBI's console up to
 // the point Linux's framebuffer console takes over, and this is the rest.
 
 #include <fcntl.h>
+#include <linux/input.h>
+#include <linux/rtc.h>
+#include <poll.h>
+#include <sound/asound.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/utsname.h>
 #include <time.h>
@@ -65,7 +73,13 @@ static void copy_kmsg(void)
 	}
 	static char rec[8192];
 	ssize_t n;
-	while ((n = read(fd, rec, sizeof rec - 1)) > 0) {
+	// EPIPE: records were overwritten before they were read; the next read
+	// goes on from the oldest left
+	while ((n = read(fd, rec, sizeof rec - 1)) > 0 || (n < 0 && errno == EPIPE)) {
+		if (n < 0) {
+			log_str("init: some of the kernel's log was overwritten\n");
+			continue;
+		}
 		rec[n] = 0;
 		char *f = strchr(rec, ',');
 		char *t = f ? strchr(f + 1, ',') : NULL;
@@ -234,6 +248,180 @@ static void test_write(void)
 	       n == size && got == want ? "right" : "WRONG");
 }
 
+// ---- Bring-up step 5 ----
+
+// A line on the console and in the bring-up log
+#define say(...)                                                                                   \
+	do {                                                                                       \
+		char line_[256];                                                                   \
+		snprintf(line_, sizeof line_, __VA_ARGS__);                                        \
+		fputs(line_, stdout);                                                              \
+		log_str(line_);                                                                    \
+	} while (0)
+
+// The clock: what rtc-goldfish reads, and the system's time, set from it
+// at boot (CONFIG_RTC_HCTOSYS)
+static void test_rtc(void)
+{
+	struct rtc_time tm;
+	int fd = open("/dev/rtc0", O_RDONLY);
+	if (fd < 0 || ioctl(fd, RTC_RD_TIME, &tm) != 0) {
+		say("Clock: no /dev/rtc0\n");
+		if (fd >= 0) close(fd);
+		return;
+	}
+	close(fd);
+	struct timespec now;
+	clock_gettime(CLOCK_REALTIME, &now);
+	say("Clock: %d-%d-%d %d:%d:%d, system time %lu s since 1970\n", tm.tm_year + 1900, tm.tm_mon + 1,
+	    tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, (unsigned long)now.tv_sec);
+}
+
+// The input devices, from /proc/bus/input/devices: each one's name
+static void show_input(void)
+{
+	int fd = open("/proc/bus/input/devices", O_RDONLY);
+	if (fd < 0) {
+		say("Input: no /proc/bus/input/devices\n");
+		return;
+	}
+	ssize_t n = read(fd, buf, sizeof buf - 1);
+	close(fd);
+	if (n <= 0) return;
+	buf[n] = 0;
+	for (char *l = (char *)buf; *l;) {
+		char *end = strchr(l, '\n');
+		if (end) *end = 0;
+		if (l[0] == 'N' && l[1] == ':') say("Input:%s\n", l + 2);
+		if (l[0] == 'H' && l[1] == ':') say("      %s\n", l + 3);
+		if (!end) break;
+		l = end + 1;
+	}
+}
+
+// ALSA's hardware parameters, as alsa-lib's snd_pcm_hw_params_any() starts
+// them: every mask full, every interval [0, UINT_MAX]; then ours
+static void hw_any(struct snd_pcm_hw_params *p)
+{
+	memset(p, 0, sizeof *p);
+	for (int i = 0; i <= SNDRV_PCM_HW_PARAM_LAST_MASK - SNDRV_PCM_HW_PARAM_FIRST_MASK; i++)
+		memset(p->masks[i].bits, 0xFF, sizeof p->masks[i].bits);
+	for (int i = 0; i <= SNDRV_PCM_HW_PARAM_LAST_INTERVAL - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL; i++) {
+		p->intervals[i].min = 0;
+		p->intervals[i].max = ~0u;
+	}
+	p->rmask = ~0u;
+}
+
+static void hw_mask(struct snd_pcm_hw_params *p, int param, unsigned val)
+{
+	struct snd_mask *m = &p->masks[param - SNDRV_PCM_HW_PARAM_FIRST_MASK];
+	memset(m->bits, 0, sizeof m->bits);
+	m->bits[val / 32] = 1u << (val % 32);
+}
+
+static void hw_int(struct snd_pcm_hw_params *p, int param, unsigned val)
+{
+	struct snd_interval *i = &p->intervals[param - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL];
+	i->min = i->max = val;
+	i->integer = 1;
+}
+
+// The sound: 5 s of a 440 Hz sine (the A above middle C) at a quarter of
+// full scale, written through ALSA's ioctls in 1024-frame periods, four to
+// the buffer. It starts playing at the first write (ALSA's default start
+// threshold), so the time from the first write to the end of the drain
+// should be the 5 s, and a few ms.
+static void test_sound(void)
+{
+	int fd = open("/dev/snd/pcmC0D0p", O_RDWR);
+	if (fd < 0) {
+		say("Sound: no /dev/snd/pcmC0D0p\n");
+		return;
+	}
+	static struct snd_pcm_hw_params hw;
+	hw_any(&hw);
+	hw_mask(&hw, SNDRV_PCM_HW_PARAM_ACCESS, SNDRV_PCM_ACCESS_RW_INTERLEAVED);
+	hw_mask(&hw, SNDRV_PCM_HW_PARAM_FORMAT, SNDRV_PCM_FORMAT_S16_LE);
+	hw_mask(&hw, SNDRV_PCM_HW_PARAM_SUBFORMAT, SNDRV_PCM_SUBFORMAT_STD);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_CHANNELS, 2);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_RATE, 48000);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, 1024);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_PERIODS, 4);
+	if (ioctl(fd, SNDRV_PCM_IOCTL_HW_PARAMS, &hw) != 0 || ioctl(fd, SNDRV_PCM_IOCTL_PREPARE, 0) != 0) {
+		say("Sound: the stream wouldn't set up\n");
+		close(fd);
+		return;
+	}
+	say("Sound: 5 s of 440 Hz\n");
+
+	// The sine by rotation: each frame turns (c, s) by 2 pi 440 / 48000
+	static short frames[1024 * 2];
+	const double k = 2 * 3.14159265358979323846 * 440 / 48000;
+	const double ck = 1 - k * k / 2 + k * k * k * k / 24, sk = k - k * k * k / 6 + k * k * k * k * k / 120;
+	double c = 1, s = 0;
+	int xruns = 0;
+	unsigned long t0 = now_ms();
+	for (int done = 0; done < 48000 * 5; done += 1024) {
+		for (int i = 0; i < 1024; i++) {
+			double c2 = c * ck - s * sk;
+			s = s * ck + c * sk;
+			c = c2;
+			frames[2 * i] = frames[2 * i + 1] = (short)(s * 8192);
+		}
+		struct snd_xferi x = {.buf = frames, .frames = 1024};
+		while (ioctl(fd, SNDRV_PCM_IOCTL_WRITEI_FRAMES, &x) != 0) {
+			// An underrun: start again
+			xruns++;
+			if (ioctl(fd, SNDRV_PCM_IOCTL_PREPARE, 0) != 0) {
+				say("Sound: stopped by an error\n");
+				close(fd);
+				return;
+			}
+		}
+	}
+	ioctl(fd, SNDRV_PCM_IOCTL_DRAIN, 0);
+	unsigned long t = now_ms() - t0;
+	close(fd);
+	say("Sound: played in %lu ms (5000 and a few expected), %d underruns\n", t, xruns);
+}
+
+static const char *const ev_types[] = {"SYN", "KEY", "REL", "ABS"};
+
+// 30 s of whatever the input devices send
+static void watch_input(void)
+{
+	struct pollfd fds[16];
+	char names[16][64];
+	int n = 0;
+	for (int i = 0; i < 16; i++) {
+		char path[32];
+		snprintf(path, sizeof path, "/dev/input/event%d", i);
+		int fd = open(path, O_RDONLY | O_NONBLOCK);
+		if (fd < 0) continue;
+		memset(names[n], 0, sizeof names[n]);
+		ioctl(fd, EVIOCGNAME(sizeof names[n] - 1), names[n]);
+		fds[n].fd = fd;
+		fds[n].events = POLLIN;
+		n++;
+	}
+	say("Input: 30 s of typing, the mouse and the pads, from %d devices\n", n);
+	unsigned long end = now_ms() + 30000;
+	while (now_ms() < end) {
+		if (poll(fds, n, 500) <= 0) continue;
+		for (int i = 0; i < n; i++) {
+			if (!(fds[i].revents & POLLIN)) continue;
+			struct input_event ev;
+			while (read(fds[i].fd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
+				if (ev.type == EV_SYN || ev.type == EV_MSC) continue;
+				say("  %s: %s %d %d\n", names[i], ev.type < 4 ? ev_types[ev.type] : "?", ev.code,
+				    ev.value);
+			}
+		}
+	}
+	for (int i = 0; i < n; i++) close(fds[i].fd);
+}
+
 int main(void)
 {
 	int mem = open("/dev/mem", O_RDWR | O_SYNC);
@@ -271,12 +459,17 @@ int main(void)
 	test_read();
 	test_write();
 
+	test_rtc();
+	show_input();
+	test_sound();
+
 	log_str("\n---- the kernel's log, copied by /init ----\n");
 	copy_kmsg();
 	log_str("---- end of the kernel's log ----\n");
 	printf("Kernel log copied to the bring-up log.\n");
 
-	printf("Bring-up step 4 done.\n");
+	watch_input();
+	printf("Bring-up step 5 done.\n");
 	log_str("\nDone.\n");
 	for (;;) sleep(3600);
 }

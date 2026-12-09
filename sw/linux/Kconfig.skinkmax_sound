@@ -1,0 +1,7 @@
+
+config SND_SKINKMAX
+	bool "Skink Max's sound"
+	depends on SND && RISCV
+	select SND_PCM
+	help
+	  Skink Max's 48 kHz stereo out, through MiSTer's audio.

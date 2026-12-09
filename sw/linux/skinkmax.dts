@@ -86,6 +86,36 @@
 			disable-wp;
 		};
 
+		// The clock (rtl/skinkmax_rtc.sv): Goldfish's registers, so the
+		// kernel's rtc-goldfish runs it
+		rtc@10003000 {
+			compatible = "google,goldfish-rtc";
+			reg = <0x0 0x10003000 0x0 0x20>;
+			interrupts-extended = <&plic 3>;
+		};
+
+		// The keyboard (rtl/skinkmax_ps2.sv): a PS/2 port with the Altera
+		// University Program core's registers, for altera_ps2 and atkbd
+		keyboard@10004000 {
+			compatible = "altr,ps2-1.0";
+			reg = <0x0 0x10004000 0x0 0x8>;
+			interrupts-extended = <&plic 4>;
+		};
+
+		// The mouse and pads (rtl/skinkmax_input.sv), skinkmax_input.c
+		input@10005000 {
+			compatible = "skinkmax,input";
+			reg = <0x0 0x10005000 0x0 0x70>;
+			interrupts-extended = <&plic 5>;
+		};
+
+		// The sound (rtl/skinkmax_sound.sv), skinkmax_sound.c
+		sound@10006000 {
+			compatible = "skinkmax,sound";
+			reg = <0x0 0x10006000 0x0 0x28>;
+			interrupts-extended = <&plic 6>;
+		};
+
 		// Set up by OpenSBI's console (sw/opensbi/skinkmax/console.c)
 		framebuffer@60000000 {
 			compatible = "simple-framebuffer";

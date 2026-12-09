@@ -1,4 +1,4 @@
-# Skink Max's system on its card (bring-up step 4).
+# Skink Max's system on its card (bring-up steps 4 and 5).
 #
 #   make            build/SKINKMAX.BIN: OpenSBI with the device tree and
 #                   Linux, which the boot loader (../boot) loads from the
@@ -12,9 +12,11 @@
 #     kernel 2M up and gives it the device tree (skinkmax.dts)
 #   Linux, the long-term 6.18 release: allnoconfig plus kernel.config; its
 #     root is the card's ext4 partition, through our driver for the card
-#     (skinkmax_sd.c)
+#     (skinkmax_sd.c); our drivers for the mouse and pads (skinkmax_input.c)
+#     and the sound (skinkmax_sound.c); the kernel's own for the clock and
+#     the keyboard
 #   The root filesystem: /sbin/init (init.c, built against the kernel's
-#     nolibc, a test of the card), and /test/data.bin, 8 MiB of
+#     nolibc, a test of the card and the devices), and /test/data.bin, 8 MiB of
 #     pseudo-random bytes with their CRC-32 (Python's zlib) in data.crc
 #
 # Downloads are pinned: the kernel by its SHA-256 from kernel.org's
@@ -87,16 +89,25 @@ $(B)/root/sbin/init: $(B)/init
 
 # ---- The kernel ----
 
-# The card's driver goes into the kernel's tree as one of its MMC host
-# drivers (Kconfig.skinkmax is its entry)
-KHOST := $(K)/drivers/mmc/host
+# Our drivers go into the kernel's tree beside its own of their kind, each
+# with its Kconfig entry (Kconfig.<driver>): the card's with the MMC hosts,
+# the mouse and pads' with the miscellaneous input drivers, the sound's with
+# the generic sound drivers
+DRIVERS :=
 
-$(KHOST)/skinkmax_sd.c: skinkmax_sd.c Kconfig.skinkmax $(K)/Makefile
-	cp $< $@
-	grep -q MMC_SKINKMAX $(KHOST)/Kconfig || cat Kconfig.skinkmax >> $(KHOST)/Kconfig
-	grep -q MMC_SKINKMAX $(KHOST)/Makefile || echo 'obj-$$(CONFIG_MMC_SKINKMAX) += skinkmax_sd.o' >> $(KHOST)/Makefile
+# $(1) the driver, $(2) its directory in the tree, $(3) its Kconfig symbol
+define driver
+$(K)/$(2)/$(1).c: $(1).c Kconfig.$(1) $(K)/Makefile
+	cp $$< $$@
+	grep -q $(3) $(K)/$(2)/Kconfig || cat Kconfig.$(1) >> $(K)/$(2)/Kconfig
+	grep -q $(3) $(K)/$(2)/Makefile || echo 'obj-$$$$(CONFIG_$(3)) += $(1).o' >> $(K)/$(2)/Makefile
+DRIVERS += $(K)/$(2)/$(1).c
+endef
+$(eval $(call driver,skinkmax_sd,drivers/mmc/host,MMC_SKINKMAX))
+$(eval $(call driver,skinkmax_input,drivers/input/misc,INPUT_SKINKMAX))
+$(eval $(call driver,skinkmax_sound,sound/drivers,SND_SKINKMAX))
 
-$(KO)/.config: kernel.config $(KHOST)/skinkmax_sd.c
+$(KO)/.config: kernel.config $(DRIVERS)
 	@mkdir -p $(KO)
 	cp kernel.config $(B)/kernel.fragment
 	$(KMAKE) KCONFIG_ALLCONFIG=$(B)/kernel.fragment allnoconfig >/dev/null
@@ -105,7 +116,7 @@ $(KO)/.config: kernel.config $(KHOST)/skinkmax_sd.c
 		grep -qxF "$$l" $@ || { echo "kernel config: $$l didn't stick" >&2; rm -f $@; exit 1; }; \
 	done
 
-$(KO)/arch/riscv/boot/Image: $(KO)/.config $(KHOST)/skinkmax_sd.c
+$(KO)/arch/riscv/boot/Image: $(KO)/.config $(DRIVERS)
 	$(KMAKE) -j$(JOBS) Image
 
 # ---- The device tree and OpenSBI ----

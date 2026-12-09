@@ -1,0 +1,6 @@
+
+config INPUT_SKINKMAX
+	bool "Skink Max's mouse and pads"
+	depends on INPUT && RISCV
+	help
+	  The mouse and the six pads MiSTer hands to Skink Max's core.
