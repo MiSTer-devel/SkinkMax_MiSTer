@@ -7,7 +7,8 @@
 # The options are the ones measured in docs/skink-max.md (cpu_emu), plus:
 # 16K 4-way caches, 64-bit memory buses to match the DDR3 port, the cycle
 # and instret counters, and Skink Max's address map as the PMA regions
-# (RAM cached and executable, the CLINT and our devices uncached).
+# (RAM cached and executable; the CLINT, our devices and the SDRAM, which
+# holds the framebuffer, uncached).
 set -e
 : "${VEXII:?set VEXII to a VexiiRiscv checkout}"
 OUT=$(cd "$(dirname "$0")" && pwd)
@@ -20,5 +21,6 @@ cd "$VEXII"
   --with-btb --with-ras --with-gshare --regfile-async --allow-bypass-from=0 \
   --region base=80000000,size=10000000,main=1,exe=1 \
   --region base=2000000,size=10000,main=0,exe=0 \
-  --region base=10000000,size=10000000,main=0,exe=0"
+  --region base=10000000,size=10000000,main=0,exe=0 \
+  --region base=60000000,size=8000000,main=0,exe=0"
 cp VexiiRiscv.v "$OUT/VexiiRiscv.v"
