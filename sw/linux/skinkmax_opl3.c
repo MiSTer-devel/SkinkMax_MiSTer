@@ -11,8 +11,10 @@
  * - /dev/opl3, the page itself: mmap it and read and write the ports as a
  *   program for the chip would. Opening it takes the chip as the hwdep and
  *   the synth port do (the hwdep's count of users), so it's -EBUSY while
- *   either has it and they wait or fail while it's open; closing it resets
- *   the chip, as closing the hwdep does.
+ *   either has it and they wait or fail while it's open. It's opened with
+ *   the chip as it is at power-on (every register 0, OPL3 mode off), as a
+ *   program for an ISA card finds it; closing it puts back the state ALSA
+ *   set up and resets the chip, as closing the hwdep does.
  *
  * The chip's timers are there, but ALSA's OPL3 timers read the status by
  * port I/O, so they're not set up; a program on /dev/opl3 reads the status
@@ -54,14 +56,29 @@ static void skinkmax_opl3_command(struct snd_opl3 *opl3, unsigned short cmd, uns
 	writeb(val, fm->base + (right ? BANK1_DATA : BANK0_DATA));
 }
 
+/* Every register 0, both banks, OPL3 mode turned off last */
+static void skinkmax_opl3_power_on(struct snd_opl3 *opl3)
+{
+	unsigned short reg;
+
+	for (reg = 0x01; reg <= 0xf5; reg++) {
+		if (reg != OPL3_REG_MODE)
+			opl3->command(opl3, OPL3_RIGHT | reg, 0);
+		opl3->command(opl3, OPL3_LEFT | reg, 0);
+	}
+	opl3->command(opl3, OPL3_RIGHT | OPL3_REG_MODE, 0);
+}
+
 static int skinkmax_opl3_open(struct inode *inode, struct file *file)
 {
 	struct skinkmax_opl3 *fm = container_of(file->private_data, struct skinkmax_opl3, misc);
 
-	guard(mutex)(&fm->hwdep->open_mutex);
-	if (fm->hwdep->used)
-		return -EBUSY;
-	fm->hwdep->used++;
+	scoped_guard(mutex, &fm->hwdep->open_mutex) {
+		if (fm->hwdep->used)
+			return -EBUSY;
+		fm->hwdep->used++;
+	}
+	skinkmax_opl3_power_on(fm->opl3);
 	return 0;
 }
 
@@ -69,6 +86,7 @@ static int skinkmax_opl3_release(struct inode *inode, struct file *file)
 {
 	struct skinkmax_opl3 *fm = container_of(file->private_data, struct skinkmax_opl3, misc);
 
+	snd_opl3_init(fm->opl3);
 	snd_opl3_reset(fm->opl3);
 	scoped_guard(mutex, &fm->hwdep->open_mutex)
 		fm->hwdep->used--;
