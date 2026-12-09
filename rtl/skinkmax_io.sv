@@ -61,7 +61,7 @@ module skinkmax_io
 
 	// The card's SPI controller (skinkmax_spi)
 	output            spi_sel,
-	output      [6:0] spi_offset,
+	output     [10:0] spi_offset,
 	input      [63:0] spi_rdata,
 	input             spi_error,
 
@@ -91,7 +91,7 @@ wire is_plic  = cmd_address[31:26] == 6'b0000_11;     // 0x0C00_0000-0x0FFF_FFFF
 wire is_log   = cmd_address[31:3] == 29'h0200_0000;   // 0x1000_0000
 wire is_tb    = cmd_address[31:3] == 29'h0200_0001;   // 0x1000_0008
 wire is_video = cmd_address[31:12] == 20'h1000_1;
-wire is_spi   = cmd_address[31:7] == 25'h020_0040;   // 0x1000_2000-0x1000_207F
+wire is_spi   = cmd_address[31:11] == 21'h02_0004;    // 0x1000_2000-0x1000_27FF
 wire is_sdram = cmd_address[31:27] == 5'b0110_0;      // 0x6000_0000-0x67FF_FFFF
 
 // The log takes a byte only when its last one is in the DDR3
@@ -114,7 +114,7 @@ wire take = cmd_valid && cmd_ready;
 assign video_sel    = take && is_video;
 assign video_offset = {cmd_address[11:3], 3'b000};
 assign spi_sel      = take && is_spi;
-assign spi_offset   = {cmd_address[6:3], 3'b000};
+assign spi_offset   = {cmd_address[10:3], 3'b000};
 assign sd_push      = take && is_sdram && !reset;
 assign sd_entry     = {cmd_write, cmd_address[26:3], cmd_data, cmd_mask};
 assign sd_rsp_pop   = sd_wait && !sd_rsp_empty;

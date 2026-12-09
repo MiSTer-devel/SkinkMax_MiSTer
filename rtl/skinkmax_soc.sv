@@ -192,7 +192,7 @@ wire  [7:0] log_be;
 
 wire        video_sel, video_error;
 wire        spi_sel, spi_error, spi_irq;
-wire  [6:0] spi_offset;
+wire [10:0] spi_offset;
 wire [63:0] spi_rdata;
 wire [11:0] video_offset;
 wire [63:0] video_rdata;
