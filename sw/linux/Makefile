@@ -11,7 +11,8 @@
 #   OpenSBI v1.9 with our platform (../opensbi/skinkmax), which starts the
 #     kernel 2M up and gives it the device tree (skinkmax.dts)
 #   Linux, the long-term 6.18 release: allnoconfig plus kernel.config; its
-#     root is the card's ext4 partition
+#     root is the card's ext4 partition, through our driver for the card
+#     (skinkmax_sd.c)
 #   The root filesystem: /sbin/init (init.c, built against the kernel's
 #     nolibc, a test of the card), and /test/data.bin, 8 MiB of
 #     pseudo-random bytes with their CRC-32 (Python's zlib) in data.crc
@@ -86,7 +87,16 @@ $(B)/root/sbin/init: $(B)/init
 
 # ---- The kernel ----
 
-$(KO)/.config: kernel.config $(K)/Makefile
+# The card's driver goes into the kernel's tree as one of its MMC host
+# drivers (Kconfig.skinkmax is its entry)
+KHOST := $(K)/drivers/mmc/host
+
+$(KHOST)/skinkmax_sd.c: skinkmax_sd.c Kconfig.skinkmax $(K)/Makefile
+	cp $< $@
+	grep -q MMC_SKINKMAX $(KHOST)/Kconfig || cat Kconfig.skinkmax >> $(KHOST)/Kconfig
+	grep -q MMC_SKINKMAX $(KHOST)/Makefile || echo 'obj-$$(CONFIG_MMC_SKINKMAX) += skinkmax_sd.o' >> $(KHOST)/Makefile
+
+$(KO)/.config: kernel.config $(KHOST)/skinkmax_sd.c
 	@mkdir -p $(KO)
 	cp kernel.config $(B)/kernel.fragment
 	$(KMAKE) KCONFIG_ALLCONFIG=$(B)/kernel.fragment allnoconfig >/dev/null
@@ -95,7 +105,7 @@ $(KO)/.config: kernel.config $(K)/Makefile
 		grep -qxF "$$l" $@ || { echo "kernel config: $$l didn't stick" >&2; rm -f $@; exit 1; }; \
 	done
 
-$(KO)/arch/riscv/boot/Image: $(KO)/.config
+$(KO)/arch/riscv/boot/Image: $(KO)/.config $(KHOST)/skinkmax_sd.c
 	$(KMAKE) -j$(JOBS) Image
 
 # ---- The device tree and OpenSBI ----

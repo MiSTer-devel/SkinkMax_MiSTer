@@ -73,26 +73,17 @@
 			riscv,ndev = <31>;
 		};
 
-		// The I/O board's SD slot, over SPI (rtl/skinkmax_spi.sv)
-		spi@10002000 {
-			compatible = "sifive,spi0";
-			reg = <0x0 0x10002000 0x0 0x80>;
+		// The I/O board's SD slot: the SPI controller's card engine
+		// (rtl/skinkmax_spi.sv), driven by skinkmax_sd.c
+		mmc@10002000 {
+			compatible = "skinkmax,sd";
+			reg = <0x0 0x10002000 0x0 0x800>;
 			interrupts-extended = <&plic 2>;
 			clocks = <&clk_sys>;
-			#address-cells = <1>;
-			#size-cells = <0>;
-
-			mmc@0 {
-				compatible = "mmc-spi-slot";
-				reg = <0>;
-				// 70 MHz / 4 = 17.5 MHz (divider 1), the fastest the controller
-				// runs. spi-sifive polls at 12.8 MHz and up (1.6 MHz per FIFO
-				// entry); slower, it waits for an interrupt every 8 bytes, and
-				// 11.7 MHz measured 113 KB/s reading against 17.5 MHz's 538
-				spi-max-frequency = <17500000>;
-				voltage-ranges = <3300 3300>;
-				disable-wp;
-			};
+			// 70 MHz / 4, the fastest the controller runs
+			max-frequency = <17500000>;
+			broken-cd;
+			disable-wp;
 		};
 
 		// Set up by OpenSBI's console (sw/opensbi/skinkmax/console.c)
