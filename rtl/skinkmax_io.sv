@@ -4,6 +4,8 @@
 //   0x0C00_0000  the PLIC (skinkmax_plic)
 //   0x1000_0000  the log (write a byte)                    bring-up only
 //   0x1000_0008  the timebase: mtime's rate in Hz (read)   bring-up only
+//   0x1000_0010  reset: writing 0x7777 (as the SiFive test finisher's
+//                reset) restarts the machine (skinkmax_soc); reads 0
 //   0x1000_1000  the video registers (skinkmax_video)
 //   0x1000_2000  the card's SPI controller (skinkmax_spi)
 //   0x1000_3000  the devices on the dev port, a 4K page each: the clock,
@@ -45,6 +47,8 @@ module skinkmax_io
 	output reg        rsp_valid = 0,
 	output reg [63:0] rsp_data,
 	output reg        rsp_error,
+
+	output reg        reboot = 0,   // a cycle: 0x7777 written to reset
 
 	output     [63:0] mtime,
 	output            m_timer,
@@ -99,6 +103,7 @@ wire is_clint = cmd_address[31:16] == 16'h0200;
 wire is_plic  = cmd_address[31:26] == 6'b0000_11;     // 0x0C00_0000-0x0FFF_FFFF
 wire is_log   = cmd_address[31:3] == 29'h0200_0000;   // 0x1000_0000
 wire is_tb    = cmd_address[31:3] == 29'h0200_0001;   // 0x1000_0008
+wire is_rst   = cmd_address[31:3] == 29'h0200_0002;   // 0x1000_0010
 wire is_video = cmd_address[31:12] == 20'h1000_1;
 wire is_spi   = cmd_address[31:11] == 21'h02_0004;    // 0x1000_2000-0x1000_27FF
 wire is_dev   = cmd_address[31:15] == 17'h0_2000      // 0x1000_3000-0x1000_7FFF
@@ -177,7 +182,9 @@ always @(posedge clk) begin
 	from        <= is_clint ? FROM_CLINT : is_plic ? FROM_PLIC : is_video ? FROM_VIDEO
 	             : is_spi ? FROM_SPI : is_dev ? FROM_DEV : FROM_OTHER;
 	other_rdata <= is_tb ? TIMEBASE_HZ : 64'd0;
-	other_error <= !(is_clint || is_log || is_tb || is_sdram) || (is_tb && cmd_write);
+	other_error <= !(is_clint || is_log || is_tb || is_rst || is_sdram) || (is_tb && cmd_write);
+	reboot      <= take && !reset && is_rst && cmd_write && cmd_mask[1:0] == 2'b11
+	             && cmd_data[15:0] == 16'h7777;
 
 	if (take && is_sdram && !cmd_write && !reset) sd_wait <= 1;
 	if (reset && sd_wait) sd_orphan <= 1;

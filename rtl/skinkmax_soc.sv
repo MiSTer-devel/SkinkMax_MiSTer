@@ -4,9 +4,11 @@
 // at 0x80000000, the CLINT and PLIC, the log, the framebuffer in the SDRAM
 // at 0x60000000, the card in the I/O board's slot over SPI, the clock, the
 // keyboard, the mouse and pads, the sound, and the random number generator.
-// There's no boot ROM yet: MiSTer's loader sends the program (boot1.rom, or
-// the OSD's "Load program") into the bottom of RAM, and the CPU starts there
-// once it's in. Until a program has arrived the CPU is held in reset.
+// There's no boot ROM: MiSTer's loader sends the program (boot1.rom, or the
+// OSD's "Load program") into the bottom of RAM, and the CPU starts there
+// once it's in. Until a program has arrived the CPU is held in reset. A
+// copy of the program, kept in block RAM, goes back into RAM on every
+// reset, so a reboot starts it again.
 //
 // Three clocks: clk (the CPU and the DDR3), clk_mem (the SDRAM) and clk_vid
 // (the pixels), unrelated as far as anything here is concerned.
@@ -100,6 +102,12 @@ reg  [7:0] ld_be = 0;
 reg        was_downloading = 0;
 wire       ld_done;
 
+// The DDR3's port for single writes (below)
+typedef enum logic [1:0] {W_LOG, W_LD, W_RP} writer_t;
+reg      wr_busy = 0;
+writer_t wr_who = W_LOG;
+wire     wr_done;
+
 assign ioctl_wait = ld_req;
 
 always @(posedge clk) begin
@@ -121,10 +129,83 @@ always @(posedge clk) begin
 	end
 end
 
+// ---- The loader's copy, and starting again ----
+//
+// Each word the loader writes into RAM also goes into block RAM, with its
+// byte enables, for a program of up to 16 KB (the boot loader is under
+// 6 KB). A reset, the OSD's or 0x7777 written to the reset register
+// (skinkmax_io), writes the copy back into RAM with the CPU held, so the
+// CPU, starting at 0x80000000 as ever, starts the loader again. A program
+// too big for the copy is left as it is in RAM, as before.
+
+localparam COPY_WORDS = 2048;
+reg [71:0] copy [COPY_WORDS];
+reg [11:0] copy_len = 0;     // words
+reg        copy_ok = 0;      // the whole program is in the copy
+
+typedef enum logic [1:0] {RP_IDLE, RP_READ, RP_WRITE} replay_t;
+replay_t   rp_state = RP_IDLE;
+reg        rp_req = 0;
+reg [10:0] rp_i = 0;
+reg [71:0] rp_q;
+reg        reset_was = 0;
+wire       rp_done;
+wire       reboot;
+wire       replaying = rp_state != RP_IDLE;
+
+// The loader's write is copied as the DDR3 port takes it (below)
+wire       ld_take = !wr_busy && ld_req;
+wire [23:0] ld_word = ld_addr[26:3];
+
+always @(posedge clk) begin
+	reset_was <= reset;
+	rp_q <= copy[rp_i];
+
+	if (ioctl_download && !was_downloading) begin
+		copy_len <= 0;
+		copy_ok  <= 1;
+	end
+	if (ld_take) begin
+		if (ld_word < COPY_WORDS) begin
+			copy[ld_word[10:0]] <= {ld_be, ld_data};
+			if ({1'b0, ld_word[10:0]} >= copy_len) copy_len <= {1'b0, ld_word[10:0]} + 12'd1;
+		end else
+			copy_ok <= 0;
+	end
+
+	case (rp_state)
+		RP_IDLE:
+			if ((reboot || (reset && !reset_was)) && loaded && copy_ok && copy_len != 0
+			    && !ioctl_download) begin
+				rp_i     <= 0;
+				rp_state <= RP_READ;
+			end
+		RP_READ: begin   // rp_q has the word after this cycle
+			rp_req   <= 1;
+			rp_state <= RP_WRITE;
+		end
+		RP_WRITE:
+			if (rp_done) begin
+				rp_req <= 0;
+				if ({1'b0, rp_i} + 12'd1 == copy_len)
+					rp_state <= RP_IDLE;
+				else begin
+					rp_i     <= rp_i + 11'd1;
+					rp_state <= RP_READ;
+				end
+			end
+	endcase
+	// A new program on its way replaces the copy anyway
+	if (ioctl_download) begin
+		rp_state <= RP_IDLE;
+		rp_req   <= 0;
+	end
+end
+
 // The CPU runs only with a program in and the loader quiet
 reg [3:0] cpu_reset_hold = '1;
 always @(posedge clk) begin
-	if (reset || !loaded || ioctl_download || ld_req) cpu_reset_hold <= '1;
+	if (reset || !loaded || ioctl_download || ld_req || reboot || replaying) cpu_reset_hold <= '1;
 	else if (cpu_reset_hold != 0) cpu_reset_hold <= cpu_reset_hold - 1'd1;
 end
 wire cpu_reset = cpu_reset_hold != 0;
@@ -223,6 +304,7 @@ skinkmax_io #(.TIMEBASE_HZ(CLK_HZ)) io
 (
 	.clk(clk),
 	.reset(cpu_reset),
+	.reboot(reboot),
 	.cmd_valid(io_cmd_valid),
 	.cmd_ready(io_cmd_ready),
 	.cmd_write(io_cmd_write),
@@ -266,29 +348,29 @@ skinkmax_io #(.TIMEBASE_HZ(CLK_HZ)) io
 
 // ---- The DDR3 ----
 
-// Single writes: the loader and the log share one port. Whoever takes it
-// keeps it until its write is in (the loader first if both ask).
-reg  wr_busy = 0;
-reg  use_ld = 0;
-wire wr_done;
+// Single writes: the loader, its copy's replay and the log share one port.
+// Whoever takes it keeps it until its write is in (the loader first, then
+// the replay, then the log).
 always @(posedge clk) begin
-	if (!wr_busy && (ld_req || log_req)) begin
+	if (!wr_busy && (ld_req || rp_req || log_req)) begin
 		wr_busy <= 1;
-		use_ld  <= ld_req;
+		wr_who  <= ld_req ? W_LD : rp_req ? W_RP : W_LOG;
 	end
 	if (wr_done) wr_busy <= 0;
 end
-assign ld_done  = wr_done && use_ld;
-assign log_done = wr_done && !use_ld;
+assign ld_done  = wr_done && wr_who == W_LD;
+assign rp_done  = wr_done && wr_who == W_RP;
+assign log_done = wr_done && wr_who == W_LOG;
 
 skinkmax_ddr ddr
 (
 	.clk(clk),
 	.cpu_reset(cpu_reset),
 	.wr_req(wr_busy),
-	.wr_addr(use_ld ? {1'b0, ld_addr[26:3], 3'b000} : log_addr),
-	.wr_data(use_ld ? ld_data : log_data),
-	.wr_be(use_ld ? ld_be : log_be),
+	.wr_addr(wr_who == W_LD ? {1'b0, ld_addr[26:3], 3'b000}
+	       : wr_who == W_RP ? {14'd0, rp_i, 3'b000} : log_addr),
+	.wr_data(wr_who == W_LD ? ld_data : wr_who == W_RP ? rp_q[63:0] : log_data),
+	.wr_be(wr_who == W_LD ? ld_be : wr_who == W_RP ? rp_q[71:64] : log_be),
 	.wr_done(wr_done),
 	.fetch_cmd_valid(fetch_cmd_valid),
 	.fetch_cmd_ready(fetch_cmd_ready),
