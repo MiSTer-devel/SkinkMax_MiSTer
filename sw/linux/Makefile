@@ -6,6 +6,11 @@
 #   make card       build/card.img, a whole card to write with any imaging
 #                   tool: SKINKMAX.BIN on FAT32 (256 MiB), and the root
 #                   filesystem on ext4 (1 GiB)
+#   make musl       build/musl, the C library for the card's programs, laid
+#                   out as on the card (/usr/include, /usr/lib, the dynamic
+#                   linker at /lib/ld-musl-riscv64.so.1) with the kernel's
+#                   headers; build/clang-rt, compiler-rt's builtins where
+#                   Clang looks for them. $(UCC) compiles against both.
 #
 # The pieces:
 #   OpenSBI v1.9 with our platform (../opensbi/skinkmax), which starts the
@@ -19,13 +24,18 @@
 #   The root filesystem: /sbin/init (init.c, built against the kernel's
 #     nolibc, a test of the card and the devices), and /test/data.bin, 8 MiB of
 #     pseudo-random bytes with their CRC-32 (Python's zlib) in data.crc
+#   musl, from the checkout in $(MUSL) (~/musl by default), built out of its
+#     tree; its compiler runtime is LLVM's compiler-rt builtins (no libgcc),
+#     built from the release matching Debian 12's clang-19
 #
 # Downloads are pinned: the kernel by its SHA-256 from kernel.org's
-# sha256sums.asc, OpenSBI by its commit. Everything builds with Clang and
+# sha256sums.asc, OpenSBI by its commit, compiler-rt and LLVM's CMake modules
+# by the SHA-256 of the release files whose signatures (LLVM's release-keys.asc,
+# Tobias Hieta's key) checked good. Everything builds with Clang and
 # LLVM's tools, version 15 or later (LLVM_SUFFIX picks one, -19 by default as
 # Debian 12 names them): riscv64-unknown-elf's linker can't link the kernel's
 # vDSO or OpenSBI, which are position-independent. Also needs dtc and the
-# usual kernel build tools (flex, bison, bc, cpio).
+# usual kernel build tools (flex, bison, bc, cpio), and CMake for compiler-rt.
 
 LLVM_SUFFIX ?= -19
 JOBS  ?= $(shell nproc)
@@ -37,6 +47,13 @@ KURL := https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$(KVER).tar.xz
 OSBI_URL    := https://github.com/riscv-software-src/opensbi.git
 OSBI_COMMIT := cbf9f6734dd85a982c63e3cb5db7ffe09da839ca
 
+LLVM_VER := 19.1.7
+LLVM_URL := https://github.com/llvm/llvm-project/releases/download/llvmorg-$(LLVM_VER)
+SHA_compiler-rt := c12b6e764202c615c1a3af9a13d477846878757ae0e29e5f8979215a6958fffc
+SHA_cmake       := 11c5a28f90053b0c43d0dec3d0ad579347fc277199c005206b963c19aae514e3
+
+MUSL ?= $(HOME)/musl
+
 B   := $(abspath build)
 K   := $(B)/linux-$(KVER)
 KO  := $(B)/kernel
@@ -45,6 +62,21 @@ OSO := $(B)/opensbi-build
 # nolibc and the kernel's headers, for /init
 SYS := $(B)/sysroot
 KMAKE := $(MAKE) -C $(K) O=$(KO) ARCH=riscv LLVM=$(LLVM_SUFFIX)
+# compiler-rt's sources, its build, and the resource directory Clang gets
+LL  := $(B)/llvm-$(LLVM_VER)
+RTB := $(B)/builtins
+RES := $(B)/clang-rt
+# musl's build, and its install: the sysroot for the card's programs
+MB  := $(B)/musl-build
+MR  := $(B)/musl
+
+TRIPLE := riscv64-unknown-linux-musl
+TARGET := --target=$(TRIPLE) -march=rv64imafdc_zicsr_zifencei -mabi=lp64d
+BUILTINS := $(RES)/lib/$(TRIPLE)/libclang_rt.builtins.a
+LIBC := $(MR)/usr/lib/libc.so
+# The compiler for programs on the card
+UCC := clang$(LLVM_SUFFIX) $(TARGET) --sysroot=$(MR) -resource-dir=$(RES) \
+	-rtlib=compiler-rt -unwindlib=none -fuse-ld=lld$(LLVM_SUFFIX)
 
 all: $(B)/SKINKMAX.BIN
 
@@ -64,6 +96,22 @@ $(OS)/Makefile:
 	rm -rf $(OS)
 	git clone -q $(OSBI_URL) $(OS)
 	git -C $(OS) checkout -q $(OSBI_COMMIT)
+
+# compiler-rt, and the CMake modules it shares with the rest of LLVM
+$(B)/%-$(LLVM_VER).src.tar.xz:
+	@mkdir -p $(B)
+	curl -sSfL -o $@.part $(LLVM_URL)/$(@F)
+	echo "$(SHA_$*)  $@.part" | sha256sum -c --quiet
+	mv $@.part $@
+
+$(LL)/compiler-rt/CMakeLists.txt: $(B)/compiler-rt-$(LLVM_VER).src.tar.xz $(B)/cmake-$(LLVM_VER).src.tar.xz
+	rm -rf $(LL)
+	mkdir -p $(LL)
+	tar -C $(LL) -xf $(word 1,$^)
+	tar -C $(LL) -xf $(word 2,$^)
+	mv $(LL)/compiler-rt-$(LLVM_VER).src $(LL)/compiler-rt
+	mv $(LL)/cmake-$(LLVM_VER).src $(LL)/cmake
+	touch $@
 
 # ---- /init ----
 
@@ -121,6 +169,56 @@ $(KO)/.config: kernel.config $(DRIVERS)
 $(KO)/arch/riscv/boot/Image: $(KO)/.config $(DRIVERS)
 	$(KMAKE) -j$(JOBS) Image
 
+# ---- musl ----
+
+# musl's configure tries the linker with CC alone, so lld goes in CC: without
+# it every linker test fails, and libc.so is linked without --no-undefined
+# and --dynamic-list
+$(MB)/config.mak: $(MUSL)/configure
+	rm -rf $(MB)
+	mkdir -p $(MB)
+	cd $(MB) && CC="clang$(LLVM_SUFFIX) $(TARGET) -fuse-ld=lld$(LLVM_SUFFIX)" \
+		AR=llvm-ar$(LLVM_SUFFIX) RANLIB=llvm-ranlib$(LLVM_SUFFIX) \
+		LIBCC=$(RTB)/lib/linux/libclang_rt.builtins-riscv64.a \
+		$(MUSL)/configure --target=riscv64 --prefix=/usr --syslibdir=/lib >/dev/null
+
+# The headers first: compiler-rt's builtins need the C library's and the
+# kernel's
+$(MR)/usr/include/stdio.h: $(MB)/config.mak $(KO)/.config
+	$(MAKE) -C $(MB) install-headers DESTDIR=$(MR) >/dev/null
+	$(KMAKE) headers_install INSTALL_HDR_PATH=$(MR)/usr >/dev/null
+
+# Clang finds the builtins, crtbegin and crtend in its resource directory,
+# whose headers stay its own
+$(BUILTINS): $(LL)/compiler-rt/CMakeLists.txt $(MR)/usr/include/stdio.h
+	cmake -S $(LL)/compiler-rt/lib/builtins -B $(RTB) -DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+		-DCMAKE_C_COMPILER=clang$(LLVM_SUFFIX) -DCMAKE_ASM_COMPILER=clang$(LLVM_SUFFIX) \
+		-DCMAKE_C_COMPILER_TARGET=$(TRIPLE) -DCMAKE_ASM_COMPILER_TARGET=$(TRIPLE) \
+		-DCMAKE_C_FLAGS="$(TARGET) --sysroot=$(MR)" -DCMAKE_ASM_FLAGS="$(TARGET) --sysroot=$(MR)" \
+		-DCMAKE_AR=$(shell command -v llvm-ar$(LLVM_SUFFIX)) \
+		-DCMAKE_NM=$(shell command -v llvm-nm$(LLVM_SUFFIX)) \
+		-DCMAKE_RANLIB=$(shell command -v llvm-ranlib$(LLVM_SUFFIX)) \
+		-DCOMPILER_RT_DEFAULT_TARGET_ONLY=ON >/dev/null
+	cmake --build $(RTB) -j$(JOBS) >/dev/null
+	mkdir -p $(@D)
+	ln -sfn $(shell clang$(LLVM_SUFFIX) -print-resource-dir)/include $(RES)/include
+	cp $(RTB)/lib/linux/clang_rt.crtbegin-riscv64.o $(@D)/clang_rt.crtbegin.o
+	cp $(RTB)/lib/linux/clang_rt.crtend-riscv64.o $(@D)/clang_rt.crtend.o
+	cp $(RTB)/lib/linux/libclang_rt.builtins-riscv64.a $@
+
+# Rebuilt when anything in $(MUSL) changes; musl's own make then redoes
+# only what that touches
+MUSL_SRC := $(shell find $(MUSL)/arch $(MUSL)/crt $(MUSL)/include $(MUSL)/ldso $(MUSL)/src \
+	$(MUSL)/Makefile $(MUSL)/dynamic.list -type f 2>/dev/null)
+
+$(LIBC): $(BUILTINS) $(MUSL_SRC)
+	$(MAKE) -C $(MB) -j$(JOBS) >/dev/null
+	$(MAKE) -C $(MB) install-headers install-libs DESTDIR=$(MR) >/dev/null
+	touch $@
+
+musl: $(LIBC)
+
 # ---- The device tree and OpenSBI ----
 
 $(B)/skinkmax.dtb: skinkmax.dts
@@ -136,7 +234,8 @@ $(B)/SKINKMAX.BIN: $(KO)/arch/riscv/boot/Image $(B)/skinkmax.dtb $(OS)/Makefile 
 	cp $(OSO)/platform/skinkmax/firmware/fw_payload.bin $@
 
 clean:
-	rm -rf $(KO) $(OSO) $(SYS) $(B)/init $(B)/root $(B)/skinkmax.dtb $(B)/SKINKMAX.BIN $(B)/card.img
+	rm -rf $(KO) $(OSO) $(SYS) $(B)/init $(B)/root $(B)/skinkmax.dtb $(B)/SKINKMAX.BIN $(B)/card.img \
+		$(RTB) $(RES) $(MB) $(MR)
 
 # ---- The card ----
 
@@ -145,4 +244,4 @@ card: $(B)/card.img
 $(B)/card.img: $(B)/SKINKMAX.BIN $(B)/root/sbin/init ../../tools/mkcard.sh
 	../../tools/mkcard.sh $@ 256 $(B)/SKINKMAX.BIN 1024 $(B)/root
 
-.PHONY: all card clean
+.PHONY: all card clean musl
