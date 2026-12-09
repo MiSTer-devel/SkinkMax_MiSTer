@@ -11,8 +11,10 @@ export HOME=/root PATH=/usr/sbin:/usr/bin TERM=linux USER=root
 ctrlaltdel -s
 
 # /proc, from which mount -a reads what's mounted already, then the rest
-# of /etc/fstab. The kernel mounts the root and /dev.
+# of /etc/fstab. The kernel mounts the root and /dev; /dev/pts, the
+# pseudo-terminals, goes in it.
 mount /proc
+mkdir -p /dev/pts
 mount -a
 
 # The system's name, from /etc/hostname: its first line that isn't a
@@ -48,6 +50,12 @@ bootlog
 # its OSD's UART menu is at PPP (etc/ppp/peers/mister). It runs on in the
 # background, and tries again until it's connected.
 pppd call mister
+
+# The SSH server, Dropbear: its host keys made as the first connection
+# comes (-R), in /etc/dropbear; what it says to /var/log/dropbear.log (-E),
+# with no syslog daemon here. It takes no empty passwords: set root's with
+# passwd first.
+dropbear -R -E 2>>/var/log/dropbear.log
 
 # A login prompt on the console, run again each time the session ends
 # (ubase's respawn). getty makes /dev/tty1 the controlling terminal of a

@@ -1,0 +1,4 @@
+# /etc/shells: the login shells (shells(5)), which Dropbear checks a
+# user's is one of
+/bin/sh
+/usr/bin/sh

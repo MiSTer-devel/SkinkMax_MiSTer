@@ -35,23 +35,26 @@
 #     has made sure the MiSTer's end is a fresh one; /run is a tmpfs, with
 #     /var/run and /var/lock in it. ncurses is the curses and terminfo
 #     library, with its database and programs (clear, reset, tput...); dash
-#     edits its command lines with libedit, on it.
+#     edits its command lines with libedit, on it. iputils (ping, tracepath,
+#     arping) and iproute2 (ip, ss); Dropbear, the SSH server, which rc.init
+#     starts.
 #   musl, from the checkout in $(MUSL) (~/musl by default), built out of its
 #     tree; its compiler runtime is LLVM's compiler-rt builtins (no libgcc),
 #     built from the release matching Debian 12's clang-19
 #
 # Downloads are pinned: the kernel by its SHA-256 from kernel.org's
 # sha256sums.asc, OpenSBI, sinit, sbase, ubase, dash and pppd by their
-# commits (dash's, its v0.5.13.6 release; pppd's, v2.5.5), ncurses and
-# libedit as below, compiler-rt and LLVM's CMake modules by the SHA-256 of
-# the release files whose signatures (LLVM's release-keys.asc, Tobias
-# Hieta's key) checked good.
+# commits (dash's, its v0.5.13.6 release; pppd's, v2.5.5), ncurses,
+# libedit, iputils, iproute2 and Dropbear as below, compiler-rt and LLVM's
+# CMake modules by the SHA-256 of the release files whose signatures
+# (LLVM's release-keys.asc, Tobias Hieta's key) checked good.
 # Everything builds with Clang and
 # LLVM's tools, version 15 or later (LLVM_SUFFIX picks one, -19 by default as
 # Debian 12 names them): riscv64-unknown-elf's linker can't link the kernel's
 # vDSO or OpenSBI, which are position-independent. Also needs dtc and the
 # usual kernel build tools (flex, bison, bc, cpio), CMake for compiler-rt,
-# and autoconf and automake for dash, and libtool too for pppd.
+# and autoconf and automake for dash, and libtool too for pppd; Meson and
+# Ninja for iputils.
 
 LLVM_SUFFIX ?= -19
 JOBS  ?= $(shell nproc)
@@ -88,6 +91,21 @@ NCURSES_SHA := 355b4cbbed880b0381a04c46617b7656e362585d52e9cf84a67e2009b749ff11
 LIBEDIT_VER := 20260512-3.1
 LIBEDIT_URL := https://thrysoee.dk/editline/libedit-$(LIBEDIT_VER).tar.gz
 LIBEDIT_SHA := 432d5e7ea8b0116dd39f2eca7bc11d0eed77faa6b77ea526ace89907c23ea4a0
+# The network's programs, by the SHA-256 of releases whose signatures
+# checked good, each signer's key the same from two places: iputils (Petr
+# Vorel's; keys.openpgp.org, keyserver.ubuntu.com), with its manual pages
+# built; iproute2, its release for the kernel's 6.18 (Stephen Hemminger's,
+# over the uncompressed tar; kernel.org's pgpkeys, keys.openpgp.org);
+# Dropbear (Matt Johnston's; matt.ucc.asn.au, keyserver.ubuntu.com)
+IPUTILS_VER  := 20250605
+IPUTILS_URL  := https://github.com/iputils/iputils/releases/download/$(IPUTILS_VER)/iputils-$(IPUTILS_VER).tar.xz
+IPUTILS_SHA  := 6f213700dbf96b5cc4499ca70cb15ecd69c09f405b06785bb4a1a10b572b6276
+IPROUTE2_VER := 6.18.0
+IPROUTE2_URL := https://mirrors.edge.kernel.org/pub/linux/utils/net/iproute2/iproute2-$(IPROUTE2_VER).tar.xz
+IPROUTE2_SHA := 6ba520e1975e4c50dc931eeae91ea37c198b8a173744885f8895b84325f9d456
+DROPBEAR_VER := 2026.95
+DROPBEAR_URL := https://matt.ucc.asn.au/dropbear/releases/dropbear-$(DROPBEAR_VER).tar.bz2
+DROPBEAR_SHA := 931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36
 PPP_URL      := https://github.com/ppp-project/ppp.git
 PPP_COMMIT   := 4dc474cacfa045d1ee1b10c388d8c864e3ed3b30
 
@@ -163,6 +181,24 @@ $(B)/dl/libedit-$(LIBEDIT_VER).tar.gz:
 	@mkdir -p $(@D)
 	curl -sSfL -o $@.part $(LIBEDIT_URL)
 	echo "$(LIBEDIT_SHA)  $@.part" | sha256sum -c --quiet
+	mv $@.part $@
+
+$(B)/dl/iputils-$(IPUTILS_VER).tar.xz:
+	@mkdir -p $(@D)
+	curl -sSfL -o $@.part $(IPUTILS_URL)
+	echo "$(IPUTILS_SHA)  $@.part" | sha256sum -c --quiet
+	mv $@.part $@
+
+$(B)/dl/iproute2-$(IPROUTE2_VER).tar.xz:
+	@mkdir -p $(@D)
+	curl -sSfL -o $@.part $(IPROUTE2_URL)
+	echo "$(IPROUTE2_SHA)  $@.part" | sha256sum -c --quiet
+	mv $@.part $@
+
+$(B)/dl/dropbear-$(DROPBEAR_VER).tar.bz2:
+	@mkdir -p $(@D)
+	curl -sSfL -o $@.part $(DROPBEAR_URL)
+	echo "$(DROPBEAR_SHA)  $@.part" | sha256sum -c --quiet
 	mv $@.part $@
 
 # compiler-rt, and the CMake modules it shares with the rest of LLVM
@@ -284,6 +320,59 @@ $(B)/ppp-build/pppd/pppd: $(B)/ppp/.cloned $(LIBC)
 		--disable-plugins --disable-ipv6cp --disable-shared >/dev/null
 	$(MAKE) -C $(B)/ppp-build/pppd -j$(JOBS) >/dev/null
 
+# Meson's description of the board's compiler, for iputils
+$(B)/meson-cross.ini: Makefile
+	@mkdir -p $(B)
+	printf '%s\n' "[binaries]" \
+		"c = ['clang$(LLVM_SUFFIX)', '--target=$(TRIPLE)', '-march=rv64imafdc_zicsr_zifencei', '-mabi=lp64d', '--sysroot=$(MR)', '-resource-dir=$(RES)', '-include', 'stdc-predef.h']" \
+		"ar = 'llvm-ar$(LLVM_SUFFIX)'" "strip = 'llvm-strip$(LLVM_SUFFIX)'" "" \
+		"[built-in options]" "c_args = ['-O2']" \
+		"c_link_args = ['-rtlib=compiler-rt', '-unwindlib=none', '-fuse-ld=lld$(LLVM_SUFFIX)']" "" \
+		"[host_machine]" "system = 'linux'" "cpu_family = 'riscv64'" "cpu = 'riscv64'" \
+		"endian = 'little'" > $@
+
+# iputils: ping, tracepath and arping (clockdiff left out), with no libcap
+# (root runs them), libidn2 or gettext; into build/iputils-root
+$(B)/iputils-root/usr/bin/ping: $(B)/dl/iputils-$(IPUTILS_VER).tar.xz $(B)/meson-cross.ini $(LIBC)
+	rm -rf $(B)/iputils-$(IPUTILS_VER) $(B)/iputils-build $(B)/iputils-root
+	tar -C $(B) -xf $<
+	meson setup $(B)/iputils-build $(B)/iputils-$(IPUTILS_VER) --cross-file $(B)/meson-cross.ini \
+		--prefix=/usr --buildtype=plain -DUSE_CAP=false -DUSE_IDN=false \
+		-DUSE_GETTEXT=false -DBUILD_CLOCKDIFF=false -DBUILD_MANS=true -DSKIP_TESTS=true >/dev/null
+	ninja -C $(B)/iputils-build >/dev/null
+	DESTDIR=$(B)/iputils-root meson install -C $(B)/iputils-build --no-rebuild >/dev/null
+
+# iproute2: ip, ss and misc's others (tc and the rest left out), with
+# patches/iproute2; into build/iproute2-root. Its configure tries the
+# compiler with links, so the linker's flags go in CC.
+$(B)/iproute2-root/sbin/ip: $(B)/dl/iproute2-$(IPROUTE2_VER).tar.xz $(wildcard patches/iproute2/*.patch) $(LIBC)
+	rm -rf $(B)/iproute2-$(IPROUTE2_VER) $(B)/iproute2-root
+	tar -C $(B) -xf $<
+	for p in $(sort $(wildcard patches/iproute2/*.patch)); do \
+		patch -s -d $(B)/iproute2-$(IPROUTE2_VER) -p1 < $$p || exit 1; done
+	cd $(B)/iproute2-$(IPROUTE2_VER) && CC="$(UCCL)" AR=llvm-ar$(LLVM_SUFFIX) PKG_CONFIG=false \
+		./configure --prefix=/usr --libbpf_force off >/dev/null
+	$(MAKE) -C $(B)/iproute2-$(IPROUTE2_VER) -j$(JOBS) SUBDIRS="lib ip misc" CC="$(UCCL)" \
+		AR=llvm-ar$(LLVM_SUFFIX) HOSTCC=cc >/dev/null
+	$(MAKE) -C $(B)/iproute2-$(IPROUTE2_VER)/man/man8 >/dev/null
+	$(MAKE) -C $(B)/iproute2-$(IPROUTE2_VER) install SUBDIRS="lib ip misc" CC="$(UCCL)" \
+		DESTDIR=$(B)/iproute2-root >/dev/null
+	mkdir -p $(B)/iproute2-root/usr/share/man/man8
+	cd $(B)/iproute2-$(IPROUTE2_VER)/man/man8 && cp ip.8 ip-*.8 ss.8 ifstat.8 nstat.8 \
+		lnstat.8 rtacct.8 rtmon.8 routel.8 $(B)/iproute2-root/usr/share/man/man8/
+
+# Dropbear, the SSH server, and its client, key maker and scp; no zlib, so
+# no compression; no lastlog or wtmp, which musl doesn't keep
+DROPBEAR_PROGRAMS := dropbear dbclient dropbearkey scp
+$(B)/dropbear-build/dropbear: $(B)/dl/dropbear-$(DROPBEAR_VER).tar.bz2 $(LIBC)
+	rm -rf $(B)/dropbear-$(DROPBEAR_VER) $(B)/dropbear-build
+	tar -C $(B) -xf $<
+	mkdir -p $(B)/dropbear-build
+	cd $(B)/dropbear-build && $(B)/dropbear-$(DROPBEAR_VER)/configure --host=riscv64-linux-musl \
+		--prefix=/usr --disable-zlib --disable-lastlog --disable-wtmp --disable-wtmpx \
+		CC="$(UCCL)" CFLAGS=-O2 AR=llvm-ar$(LLVM_SUFFIX) RANLIB=llvm-ranlib$(LLVM_SUFFIX) >/dev/null
+	$(MAKE) -C $(B)/dropbear-build -j$(JOBS) PROGRAMS="$(DROPBEAR_PROGRAMS)" >/dev/null
+
 # pppd's connect program for the link to the MiSTer (pppfresh.c)
 $(B)/pppfresh: pppfresh.c $(LIBC)
 	$(UCC) -O2 -Wall -Wextra $(ULDFLAGS) -s $< -o $@
@@ -298,7 +387,8 @@ ROOT_FILES := $(shell find root -type f)
 # one; their manual pages in /usr/share/man, for a reader to come. sbase
 # is built for /usr too, where bc looks for its library.
 $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-build/src/dash \
-    $(B)/ppp-build/pppd/pppd $(B)/pppfresh $(B)/bootlog $(LIBC) $(ROOT_FILES)
+    $(B)/ppp-build/pppd/pppd $(B)/pppfresh $(B)/iputils-root/usr/bin/ping \
+    $(B)/iproute2-root/sbin/ip $(B)/dropbear-build/dropbear $(B)/bootlog $(LIBC) $(ROOT_FILES)
 	rm -rf $(B)/root
 	mkdir -p $(B)/root
 	cd $(B)/root && mkdir -p usr/bin usr/sbin usr/lib usr/share/man/man8 dev proc sys \
@@ -325,6 +415,16 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
 		$(B)/root/usr/lib/libpanelw.so.6.* $(B)/root/usr/lib/libedit.so.0.*
 	cd $(B)/ncurses-root/usr/bin && for f in $$(ls | grep -v config); do \
 		[ -L $$f ] || llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/$$f; done
+	cp -R $(B)/iputils-root/usr/. $(B)/root/usr/
+	cp $(B)/iproute2-root/sbin/* $(B)/root/usr/sbin/
+	cp -R $(B)/iproute2-root/usr/share/iproute2 $(B)/iproute2-root/usr/share/man $(B)/root/usr/share/
+	cd $(B)/dropbear-build && cp dropbear $(B)/root/usr/sbin/ && cp dbclient dropbearkey scp $(B)/root/usr/bin/
+	cd $(B)/dropbear-$(DROPBEAR_VER)/manpages && cp dropbear.8 $(B)/root/usr/share/man/man8/ && \
+		mkdir -p $(B)/root/usr/share/man/man1 && cp dbclient.1 dropbearkey.1 $(B)/root/usr/share/man/man1/
+	llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/ping $(B)/root/usr/bin/tracepath $(B)/root/usr/bin/arping \
+		$(B)/root/usr/sbin/ip $(B)/root/usr/sbin/ss $(B)/root/usr/sbin/dropbear $(B)/root/usr/bin/dbclient \
+		$(B)/root/usr/bin/dropbearkey $(B)/root/usr/bin/scp
+	mkdir -p $(B)/root/etc/dropbear
 	cp $(LIBC) $(B)/root/usr/lib/
 	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(B)/root/usr/lib/
 	chmod 600 $(B)/root/etc/shadow
@@ -430,8 +530,10 @@ $(B)/SKINKMAX.BIN: $(KO)/arch/riscv/boot/Image $(B)/skinkmax.dtb $(OS)/Makefile 
 
 clean:
 	rm -rf $(KO) $(OSO) $(B)/root $(B)/root.stamp $(B)/skinkmax.dtb $(B)/SKINKMAX.BIN \
-		$(B)/card.img $(RTB) $(RES) $(MB) $(MR) $(B)/bootlog $(B)/pppfresh \
-		$(B)/dash-build $(B)/ppp-build \
+		$(B)/card.img $(RTB) $(RES) $(MB) $(MR) $(B)/bootlog $(B)/pppfresh $(B)/meson-cross.ini \
+		$(B)/iputils-$(IPUTILS_VER) $(B)/iputils-build $(B)/iputils-root \
+		$(B)/iproute2-$(IPROUTE2_VER) $(B)/iproute2-root \
+		$(B)/dropbear-$(DROPBEAR_VER) $(B)/dropbear-build $(B)/dash-build $(B)/ppp-build \
 		$(B)/ncurses-$(NCURSES_VER) $(B)/ncurses-build $(B)/ncurses-root \
 		$(B)/libedit-$(LIBEDIT_VER) $(B)/libedit-build $(B)/libedit-root
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
