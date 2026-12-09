@@ -1,0 +1,53 @@
+su takes - for -l, as util-linux's, shadow's and the BSDs' su do: su - tux.
+ubase's option parsing stops at a lone -, so su sees it as an argument.
+
+diff --git a/su.1 b/su.1
+index 305308d..236cf7e 100644
+--- a/su.1
++++ b/su.1
+@@ -7,6 +7,7 @@
+ .Sh SYNOPSIS
+ .Nm
+ .Op Fl lp
++.Op Fl
+ .Op Ar username
+ .Sh DESCRIPTION
+ .Nm
+@@ -32,6 +33,9 @@ is not root).
+ .It Fl l
+ Starts the shell as login shell with an environment similar to a real
+ login.
++.It Fl
++The same as
++.Fl l .
+ .It Fl p
+ Preserves the whole environment. This option is ignored if the
+ .Fl l
+diff --git a/su.c b/su.c
+index 161d2ec..f9b68f0 100644
+--- a/su.c
++++ b/su.c
+@@ -20,7 +20,7 @@ static int pflag = 0;
+ static void
+ usage(void)
+ {
+-	eprintf("usage: %s [-lp] [username]\n", argv0);
++	eprintf("usage: %s [-lp] [-] [username]\n", argv0);
+ }
+ 
+ int
+@@ -43,6 +43,14 @@ main(int argc, char *argv[])
+ 		usage();
+ 	} ARGEND;
+ 
++	/* su - [username]: the same as -l, as util-linux's, shadow's and the
++	 * BSDs' su take it */
++	if (argc > 0 && strcmp(argv[0], "-") == 0) {
++		lflag = 1;
++		argc--;
++		argv++;
++	}
++
+ 	if (argc > 1)
+ 		usage();
+ 	usr = argc > 0 ? argv[0] : "root";

@@ -261,7 +261,14 @@ $(B)/sbase/.built: $(B)/sbase/.patched $(LIBC)
 		CFLAGS=-O2 LDFLAGS=-s PREFIX=/usr >/dev/null
 	touch $@
 
-$(B)/ubase/.built: $(B)/ubase/.cloned $(LIBC)
+# ubase's patches, patches/ubase, on a clean checkout of its commit
+$(B)/ubase/.patched: $(B)/ubase/.cloned $(wildcard patches/ubase/*.patch)
+	git -C $(B)/ubase checkout -q -- .
+	for p in $(sort $(wildcard patches/ubase/*.patch)); do \
+		git -C $(B)/ubase apply $(CURDIR)/$$p || exit 1; done
+	touch $@
+
+$(B)/ubase/.built: $(B)/ubase/.patched $(LIBC)
 	$(MAKE) -C $(B)/ubase -j$(JOBS) $(UMAKE) CFLAGS="-std=c99 -Wall -Wextra -O2" \
 		LDFLAGS="-s $(ULDFLAGS)" >/dev/null
 	touch $@
@@ -511,6 +518,10 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
 	chmod 440 $(B)/root/etc/sudoers
 	cp $(LIBC) $(B)/root/usr/lib/
 	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(B)/root/usr/lib/
+	@# ubase's su and passwd, set-user-ID root, as every system has them:
+	@# su for anyone to become another user with that one's password,
+	@# passwd for anyone to change their own in /etc/shadow
+	chmod 4755 $(B)/root/usr/bin/su $(B)/root/usr/bin/passwd
 	chmod 600 $(B)/root/etc/shadow
 	chmod 700 $(B)/root/root
 	touch $@
@@ -623,7 +634,7 @@ clean:
 		$(B)/ncurses-$(NCURSES_VER) $(B)/ncurses-build $(B)/ncurses-root \
 		$(B)/libedit-$(LIBEDIT_VER) $(B)/libedit-build $(B)/libedit-root
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
-	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.built $(B)/dash/.patched
+	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.patched $(B)/ubase/.built $(B)/dash/.patched
 
 # ---- The card ----
 
