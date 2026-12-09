@@ -1683,6 +1683,10 @@ module VexiiRiscv (
   wire       [31:0]   _zz_LsuPlugin_logic_onPma_io_rsp_fault_1;
   wire       [31:0]   _zz_LsuPlugin_logic_onPma_io_rsp_fault_2;
   wire       [31:0]   _zz_LsuPlugin_logic_onPma_io_rsp_fault_3;
+  wire       [31:0]   _zz_LsuPlugin_logic_onPma_io_rsp_fault_4;
+  wire       [31:0]   _zz_LsuPlugin_logic_onPma_io_rsp_fault_5;
+  wire       [31:0]   _zz_LsuPlugin_logic_onPma_io_rsp_fault_6;
+  wire       [31:0]   _zz_LsuPlugin_logic_onPma_io_rsp_fault_7;
   wire       [0:0]    _zz_LsuPlugin_logic_onPma_io_rsp_io_1;
   wire                _zz_execute_lane0_api_hartsInflight;
   wire                _zz_execute_lane0_api_hartsInflight_1;
@@ -12200,10 +12204,14 @@ module VexiiRiscv (
   assign _zz__zz_FpuPackerPlugin_logic_pip_node_0_s0_FLAGS_NX_21 = FpuXxPlugin_logic_packPort_cmd_flags_OF;
   assign _zz__zz_FpuPackerPlugin_logic_pip_node_0_s0_FLAGS_NX_22 = FpuXxPlugin_logic_packPort_cmd_flags_UF;
   assign _zz__zz_FpuPackerPlugin_logic_pip_node_0_s0_FLAGS_NX_23 = FpuXxPlugin_logic_packPort_cmd_flags_NX;
-  assign _zz_LsuPlugin_logic_onPma_io_rsp_fault = 32'hf0000000;
-  assign _zz_LsuPlugin_logic_onPma_io_rsp_fault_1 = 32'hf0000000;
-  assign _zz_LsuPlugin_logic_onPma_io_rsp_fault_2 = 32'hf8000000;
-  assign _zz_LsuPlugin_logic_onPma_io_rsp_fault_3 = 32'hffff0000;
+  assign _zz_LsuPlugin_logic_onPma_io_rsp_fault = (LsuPlugin_pmaBuilder_io_addressBits & 32'hf0000000);
+  assign _zz_LsuPlugin_logic_onPma_io_rsp_fault_1 = 32'h80000000;
+  assign _zz_LsuPlugin_logic_onPma_io_rsp_fault_2 = (LsuPlugin_pmaBuilder_io_addressBits & 32'hf8000000);
+  assign _zz_LsuPlugin_logic_onPma_io_rsp_fault_3 = 32'h60000000;
+  assign _zz_LsuPlugin_logic_onPma_io_rsp_fault_4 = (LsuPlugin_pmaBuilder_io_addressBits & 32'hfc000000);
+  assign _zz_LsuPlugin_logic_onPma_io_rsp_fault_5 = 32'h0c000000;
+  assign _zz_LsuPlugin_logic_onPma_io_rsp_fault_6 = (LsuPlugin_pmaBuilder_io_addressBits & 32'hffff0000);
+  assign _zz_LsuPlugin_logic_onPma_io_rsp_fault_7 = 32'h02000000;
   assign _zz_execute_lane0_api_hartsInflight = (! execute_ctrl10_down_COMPLETED_lane0);
   assign _zz_execute_lane0_api_hartsInflight_1 = (! execute_ctrl9_down_COMPLETED_lane0);
   assign _zz_execute_lane0_api_hartsInflight_2 = ((execute_ctrl8_up_LANE_SEL_lane0 && (! execute_ctrl8_down_COMPLETED_lane0)) && 1'b1);
@@ -21139,7 +21147,7 @@ module VexiiRiscv (
   assign LsuPlugin_pmaBuilder_io_loadExecute_needCheck = (LsuPlugin_logic_onPma_io_cmd_op == 2'b10);
   assign _zz_LsuPlugin_logic_onPma_io_rsp_io = ((LsuPlugin_pmaBuilder_io_addressBits & 32'h80000000) == 32'h80000000);
   assign LsuPlugin_pmaBuilder_io_loadExecute_fault = ((! _zz_LsuPlugin_pmaBuilder_io_loadExecute_fault[0]) && LsuPlugin_pmaBuilder_io_loadExecute_needCheck);
-  assign LsuPlugin_logic_onPma_io_rsp_fault = ((! ((|{((LsuPlugin_pmaBuilder_io_addressBits & _zz_LsuPlugin_logic_onPma_io_rsp_fault) == 32'h10000000),((LsuPlugin_pmaBuilder_io_addressBits & _zz_LsuPlugin_logic_onPma_io_rsp_fault_1) == 32'h80000000),((LsuPlugin_pmaBuilder_io_addressBits & _zz_LsuPlugin_logic_onPma_io_rsp_fault_2) == 32'h60000000),((LsuPlugin_pmaBuilder_io_addressBits & _zz_LsuPlugin_logic_onPma_io_rsp_fault_3) == 32'h02000000)}) && (|LsuPlugin_pmaBuilder_io_onTransfers_0_hit))) || LsuPlugin_pmaBuilder_io_loadExecute_fault);
+  assign LsuPlugin_logic_onPma_io_rsp_fault = ((! ((|{((LsuPlugin_pmaBuilder_io_addressBits & 32'hf0000000) == 32'h10000000),(_zz_LsuPlugin_logic_onPma_io_rsp_fault == _zz_LsuPlugin_logic_onPma_io_rsp_fault_1),(_zz_LsuPlugin_logic_onPma_io_rsp_fault_2 == _zz_LsuPlugin_logic_onPma_io_rsp_fault_3),(_zz_LsuPlugin_logic_onPma_io_rsp_fault_4 == _zz_LsuPlugin_logic_onPma_io_rsp_fault_5),(_zz_LsuPlugin_logic_onPma_io_rsp_fault_6 == _zz_LsuPlugin_logic_onPma_io_rsp_fault_7)}) && (|LsuPlugin_pmaBuilder_io_onTransfers_0_hit))) || LsuPlugin_pmaBuilder_io_loadExecute_fault);
   assign LsuPlugin_logic_onPma_io_rsp_io = (! _zz_LsuPlugin_logic_onPma_io_rsp_io_1[0]);
   assign _zz_execute_ctrl1_up_FpuFlagsWritebackPlugin_logic_FLAGS_lane0_NX = FpuCmpPlugin_logic_ffwb_ats[0];
   assign execute_ctrl1_up_FpuFlagsWritebackPlugin_logic_FLAGS_lane0_NX = (FpuCmpPlugin_logic_ffwb_flags_NX && _zz_execute_ctrl1_up_FpuFlagsWritebackPlugin_logic_FLAGS_lane0_NX);
