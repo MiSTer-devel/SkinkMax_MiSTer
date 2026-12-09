@@ -29,7 +29,9 @@
 // the design treats them as unrelated.
 //
 // The log's bytes are printed as they land in the DDR3. The run ends at
-// "Done.", at +cycles=N (clk_sys), or at an SDRAM error, which fails it.
+// "Done.", at +cycles=N (clk_sys), or at an SDRAM error, which fails it. A
+// line "<RST>" in the log is answered with the OSD's reset, 100 cycles of
+// it, as the program would get from someone pressing it.
 //
 //   +rom=FILE      the program (default sw/bringup/build-sim/boot1.rom)
 //   +frames=DIR    where frames go (default sim/frames)
@@ -364,6 +366,7 @@ string  rom, frames_dir;
 longint max_cycles;
 byte    prog [$];
 longint sent = 0, loaded_at = 0;
+longint osd_reset_until = 0;   // the OSD's reset, asked for by "<RST>" in the log
 int     phase = 0;     // 0 waiting, 1 sending, 2 done
 
 initial begin
@@ -393,7 +396,7 @@ always @(posedge clk_sys) begin
 			$display("loaded %0d bytes by cycle %0d", sent, cycle);
 		end
 	end
-	reset <= !(phase == 2 && cycle > loaded_at + 50);
+	reset <= !(phase == 2 && cycle > loaded_at + 50) || cycle < osd_reset_until;
 	if (cycle >= max_cycles) begin
 		$display("stopped at cycle %0d", cycle);
 		finish();
@@ -404,6 +407,11 @@ end
 longint logged = 0;
 string  tail = "";
 always @(posedge clk_sys) begin
+	// A reset starts the log again from its first byte
+	if (logm[0] < logged) begin
+		$display("\n[log restarted]");
+		logged = 0;
+	end
 	while (logged < logm[0] && logged < 'hFFF8) begin
 		longint i;
 		byte ch;
@@ -416,6 +424,10 @@ always @(posedge clk_sys) begin
 	end
 	$fflush();
 	if (tail == "Done.\n") finish();
+	if (tail == "<RST>\n") begin
+		osd_reset_until = cycle + 100;
+		tail = "";
+	end
 end
 
 // ---- The screen ----
