@@ -3,11 +3,10 @@
 // Bring-up steps 1 to 5 (docs/skink-max.md): VexiiRiscv, the DDR3 as RAM
 // at 0x80000000, the CLINT and PLIC, the log, the framebuffer in the SDRAM
 // at 0x60000000, the card in the I/O board's slot over SPI, the clock, the
-// keyboard, the mouse and pads, and the sound. There's no
-// boot ROM yet: MiSTer's loader sends the program (boot1.rom, or the OSD's
-// "Load program") into the bottom of RAM, and the CPU starts there once
-// it's in. Until a program has arrived the CPU is held
-// in reset.
+// keyboard, the mouse and pads, the sound, and the random number generator.
+// There's no boot ROM yet: MiSTer's loader sends the program (boot1.rom, or
+// the OSD's "Load program") into the bottom of RAM, and the CPU starts there
+// once it's in. Until a program has arrived the CPU is held in reset.
 //
 // Three clocks: clk (the CPU and the DDR3), clk_mem (the SDRAM) and clk_vid
 // (the pixels), unrelated as far as anything here is concerned.
@@ -393,20 +392,19 @@ assign irq = {25'd0, sound_irq, input_irq, kbd_irq, rtc_irq, spi_irq, video_irq}
 
 // ---- The devices on the dev port, a 4K page each ----
 
-localparam [2:0] PAGE_RTC = 3, PAGE_KBD = 4, PAGE_INPUT = 5, PAGE_SOUND = 6;
+localparam [2:0] PAGE_RTC = 3, PAGE_KBD = 4, PAGE_INPUT = 5, PAGE_SOUND = 6, PAGE_RNG = 7;
 wire [2:0] page = dev_offset[14:12];
 reg  [2:0] page_was;
 always @(posedge clk) if (dev_sel) page_was <= page;
 
-wire [63:0] rtc_rdata, kbd_rdata, input_rdata, sound_rdata;
-wire        rtc_error, kbd_error, input_error, sound_error;
+wire [63:0] rtc_rdata, kbd_rdata, input_rdata, sound_rdata, rng_rdata;
+wire        rtc_error, kbd_error, input_error, sound_error, rng_error;
 assign dev_rdata = page_was == PAGE_RTC ? rtc_rdata : page_was == PAGE_KBD ? kbd_rdata
-                 : page_was == PAGE_INPUT ? input_rdata : sound_rdata;
-// Page 7 has nothing in it
-reg dev_none;
-always @(posedge clk) dev_none <= dev_sel && page == 3'd7;
-assign dev_error = dev_none || (page_was == PAGE_RTC ? rtc_error : page_was == PAGE_KBD ? kbd_error
-                 : page_was == PAGE_INPUT ? input_error : page_was == PAGE_SOUND ? sound_error : 1'b0);
+                 : page_was == PAGE_INPUT ? input_rdata : page_was == PAGE_SOUND ? sound_rdata
+                 : rng_rdata;
+assign dev_error = page_was == PAGE_RTC ? rtc_error : page_was == PAGE_KBD ? kbd_error
+                 : page_was == PAGE_INPUT ? input_error : page_was == PAGE_SOUND ? sound_error
+                 : rng_error;
 
 skinkmax_rtc #(.CLK_HZ(CLK_HZ)) rtc
 (
@@ -474,6 +472,27 @@ skinkmax_sound #(.CLK_HZ(CLK_HZ[31:0])) sound
 	.irq(sound_irq),
 	.left(audio_l),
 	.right(audio_r)
+);
+
+wire rng_noise;
+skinkmax_rng_noise rng_noise_
+(
+	.clk(clk),
+	.noise(rng_noise)
+);
+
+skinkmax_rng rng
+(
+	.clk(clk),
+	.reset(cpu_reset),
+	.sel(dev_sel && page == PAGE_RNG),
+	.write(io_cmd_write),
+	.offset(dev_offset[4:0]),
+	.wdata(io_cmd_data),
+	.mask(io_cmd_mask),
+	.rdata(rng_rdata),
+	.rerror(rng_error),
+	.noise(rng_noise)
 );
 
 // ---- The card ----
