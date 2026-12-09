@@ -5,6 +5,12 @@ export PATH=/usr/sbin:/usr/bin
 # completing, by libedit (dash's set -o emacs).
 set -o emacs
 #
+# The history kept between sessions, in ~/.sh_history (HISTFILE,
+# patches/dash/02): up to 1000 commands, HISTSIZE set first so the file
+# isn't cut to the 100 dash keeps by default as it's loaded
+HISTSIZE=1000
+HISTFILE=$HOME/.sh_history
+#
 # The prompt, as Debian's bash shows it, user@host:dir$ , or # for root,
 # the user and host in bright green, the directory in bright blue
 # (console_codes(4): SGR 1, 32, 34, 0), as Skink 2's. Each escape is
