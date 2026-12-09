@@ -22,11 +22,9 @@
 #     (skinkmax_rng.c); the kernel's own for the clock and
 #     the keyboard
 #   The root filesystem: /sbin/init (init.c, built against the kernel's
-#     nolibc, a test of the card and the devices); /bin/hello and
-#     /bin/hello-static (hello.c, on musl, which init runs), musl's
-#     /usr/lib/libc.so and the dynamic linker's name for it; and
-#     /test/data.bin, 8 MiB of pseudo-random bytes with their CRC-32
-#     (Python's zlib) in data.crc
+#     nolibc: the DDR3 port's counters, the kernel's log to the bring-up
+#     log, and off), and musl's /usr/lib/libc.so with the dynamic linker's
+#     name for it
 #   musl, from the checkout in $(MUSL) (~/musl by default), built out of its
 #     tree; its compiler runtime is LLVM's compiler-rt builtins (no libgcc),
 #     built from the release matching Debian 12's clang-19
@@ -129,24 +127,14 @@ $(B)/init: init.c $(SYS)/include/nolibc.h
 		-Os -Wall -static -nostdlib -nostdinc -fno-builtin -fuse-ld=lld$(LLVM_SUFFIX) -fno-stack-protector \
 		-fno-asynchronous-unwind-tables -I $(SYS)/include -include nolibc.h $< -o $@
 
-$(B)/hello: hello.c $(LIBC)
-	$(UCC) -O2 -Wall $< -o $@ -lm
-
-$(B)/hello-static: hello.c $(LIBC)
-	$(UCC) -O2 -Wall -static $< -o $@ -lm
-
 # The root filesystem's contents. /dev is devtmpfs, mounted by the kernel.
-$(B)/root/sbin/init: $(B)/init $(B)/hello $(B)/hello-static $(LIBC)
+$(B)/root/sbin/init: $(B)/init $(LIBC)
 	rm -rf $(B)/root
 	mkdir -p $(B)/root/sbin $(B)/root/bin $(B)/root/lib $(B)/root/usr/lib $(B)/root/dev \
-		$(B)/root/proc $(B)/root/sys $(B)/root/tmp $(B)/root/var $(B)/root/test
+		$(B)/root/proc $(B)/root/sys $(B)/root/tmp $(B)/root/var
 	cp $< $@
-	cp $(B)/hello $(B)/hello-static $(B)/root/bin/
 	cp $(LIBC) $(B)/root/usr/lib/
 	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(B)/root/lib/
-	python3 -c 'import random, zlib; d = random.Random(1).randbytes(8 << 20); \
-		open("$(B)/root/test/data.bin", "wb").write(d); \
-		open("$(B)/root/test/data.crc", "w").write("%08x\n" % zlib.crc32(d))'
 
 # ---- The kernel ----
 
@@ -246,7 +234,7 @@ $(B)/SKINKMAX.BIN: $(KO)/arch/riscv/boot/Image $(B)/skinkmax.dtb $(OS)/Makefile 
 	cp $(OSO)/platform/skinkmax/firmware/fw_payload.bin $@
 
 clean:
-	rm -rf $(KO) $(OSO) $(SYS) $(B)/init $(B)/hello $(B)/hello-static $(B)/root $(B)/skinkmax.dtb $(B)/SKINKMAX.BIN $(B)/card.img \
+	rm -rf $(KO) $(OSO) $(SYS) $(B)/init $(B)/root $(B)/skinkmax.dtb $(B)/SKINKMAX.BIN $(B)/card.img \
 		$(RTB) $(RES) $(MB) $(MR)
 
 # ---- The card ----
