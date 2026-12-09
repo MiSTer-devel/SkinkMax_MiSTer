@@ -1,34 +1,12 @@
-# /etc/profile, which sh reads as a login shell starts (dash(1)).
+# /etc/profile, which every login shell reads as it starts, bash's
+# (bash(1), INVOCATION) and sh's (dash(1)).
 export PATH=/usr/sbin:/usr/bin
-#
-# Command lines edited as emacs edits text, with history and Tab
-# completing, by libedit (dash's set -o emacs).
-set -o emacs
-#
-# The history kept between sessions, in ~/.sh_history (HISTFILE,
-# patches/dash/02): up to 1000 commands, HISTSIZE set first so the file
-# isn't cut to the 100 dash keeps by default as it's loaded
-HISTSIZE=1000
-HISTFILE=$HOME/.sh_history
-#
-# The prompt, as Debian's bash shows it, user@host:dir$ , or # for root,
-# the user and host in bright green, the directory in bright blue
-# (console_codes(4): SGR 1, 32, 34, 0), as Skink 2's. Each escape is
-# between two \001s, which libedit sends as they are and counts no columns
-# for (editline(3), EL_PROMPT_ESC, which dash sets to \001), so it knows
-# where the line it edits begins. PS1's parameters are expanded each time
-# it's shown, so $PWD follows cd; the host's name is the one rc.init set
-# from /etc/hostname. The two bytes by echo, built in, whose \0num is the
-# byte of octal num (POSIX's echo, XSI).
-e=$(echo '\033')
-s=$(echo '\001')
-p='$'
-[ "$(id -u)" -eq 0 ] && p='#'
-PS1="$s$e[1;32m$s$(id -un)@$(uname -n)$s$e[0m$s:$s$e[1;34m$s\${PWD}$s$e[0m$s$p "
-unset e s p
-#
-# ls in colour on the terminal, as Ubuntu's ~/.bashrc has it: directories
-# bright blue, links bright cyan, programs bright green, and the rest of
-# GNU ls's colours (sbase's ls, --color, patches/sbase/01-ls-colour.patch).
-alias ls='ls --color=auto'
 umask 022
+#
+# An interactive bash reads /etc/bash.bashrc as it starts when it isn't a
+# login shell; a login shell reads this file instead, so this reads it
+# for one, as Debian's /etc/profile does. Its prompt, its history and
+# ls's colours are there.
+if [ -n "${PS1-}" ] && [ -n "${BASH-}" ] && [ -f /etc/bash.bashrc ]; then
+	. /etc/bash.bashrc
+fi

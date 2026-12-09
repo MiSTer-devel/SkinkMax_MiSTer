@@ -25,7 +25,8 @@
 #   The root filesystem: the userland, on musl's /usr/lib/libc.so with the
 #     dynamic linker's name for it, everything in /usr, with /bin, /sbin and
 #     /lib links to /usr's, as Debian's and Fedora's are. suckless's sinit is
-#     /sbin/init, which runs /bin/rc.init; dash is /bin/sh; suckless's ubase
+#     /sbin/init, which runs /bin/rc.init; dash is /bin/sh, and bash the
+#     shell people log in to, as on Debian; suckless's ubase
 #     and sbase have the commands, sbase's where both have one (dd, mknod),
 #     and their manual pages. getty and login (ubase's) on the console. Our
 #     files are in root/: rc.init and rc.shutdown, and /etc. /sbin/bootlog
@@ -119,6 +120,11 @@ SHADOW_SHA   := 639d03cd7821b4086deba50485a1b8041acbb0d1d3c33c20ebd4708e0eeb9bc7
 SUDO_VER     := 1.9.17p2
 SUDO_URL     := https://www.sudo.ws/dist/sudo-$(SUDO_VER).tar.gz
 SUDO_SHA     := 4a38a1ab3adb1199257edc2a7c4a2bd714665eb605b04368843b06dada2cfcfb
+# bash (Chet Ramey's; GNU's keyring, keyserver.ubuntu.com), with its 20
+# official patches, patches/bash, each signed by the same key
+BASH_VER     := 5.3
+BASH_URL     := https://ftp.gnu.org/gnu/bash/bash-$(BASH_VER).tar.gz
+BASH_SHA     := 0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba
 # The editors and the manual's readers: less (Mark Nudelman's;
 # greenwoodsoftware.com, keyserver.ubuntu.com), its recommended release;
 # nano (Benno Schulenberg's; keyserver.ubuntu.com, keys.openpgp.org, GNU's
@@ -245,7 +251,7 @@ $(B)/dl/sudo-$(SUDO_VER).tar.gz:
 	echo "$(SUDO_SHA)  $@.part" | sha256sum -c --quiet
 	mv $@.part $@
 
-# less, nano, zlib and mandoc: $(1) the name, $(2) its variables' prefix,
+# bash, less, nano, zlib and mandoc: $(1) the name, $(2) its variables' prefix,
 # $(3) the file's suffix
 define tarball
 $(B)/dl/$(1)-$$($(2)_VER).$(3):
@@ -254,6 +260,7 @@ $(B)/dl/$(1)-$$($(2)_VER).$(3):
 	echo "$$($(2)_SHA)  $$@.part" | sha256sum -c --quiet
 	mv $$@.part $$@
 endef
+$(eval $(call tarball,bash,BASH,tar.gz))
 $(eval $(call tarball,less,LESS,tar.gz))
 $(eval $(call tarball,nano,NANO,tar.xz))
 $(eval $(call tarball,zlib,ZLIB,tar.gz))
@@ -484,6 +491,26 @@ $(B)/sudo-root/usr/bin/sudo: $(B)/dl/sudo-$(SUDO_VER).tar.gz $(LIBC)
 	$(MAKE) -C $(B)/sudo-build -j$(JOBS) >/dev/null
 	$(MAKE) -C $(B)/sudo-build install DESTDIR=$(B)/sudo-root INSTALL_OWNER= >/dev/null
 
+# bash, the shell people log in to (dash stays /bin/sh, for scripts, as on
+# Debian), with GNU's patches, patches/bash; its own readline, on ncurses;
+# no NLS; musl's malloc, not bash's. /etc/bash.bashrc read by every
+# interactive bash, as Debian's is (SYS_BASHRC). Its configure can't run
+# its test programs, so what Buildroot gives for them is given: job
+# control, named pipes, sigsetjmp, and printf's %a are all there.
+BASH_CONFIGURE := --host=riscv64-linux-musl --build=$(shell cc -dumpmachine) --prefix=/usr \
+	--without-bash-malloc --disable-nls --with-curses \
+	bash_cv_job_control_missing=present bash_cv_sys_named_pipes=present \
+	bash_cv_func_sigsetjmp=present bash_cv_printf_a_format=yes
+$(B)/bash-build/bash: $(B)/dl/bash-$(BASH_VER).tar.gz $(wildcard patches/bash/*.patch) $(MR)/usr/lib/libncursesw.so
+	rm -rf $(B)/bash-$(BASH_VER) $(B)/bash-build
+	tar -C $(B) -xf $<
+	for p in $(sort $(wildcard patches/bash/*.patch)); do \
+		patch -s -d $(B)/bash-$(BASH_VER) -p0 < $$p || exit 1; done
+	mkdir -p $(B)/bash-build
+	cd $(B)/bash-build && $(B)/bash-$(BASH_VER)/configure $(BASH_CONFIGURE) CC="$(UCCL)" \
+		CFLAGS='-O2 -DSYS_BASHRC=\"/etc/bash.bashrc\"' >/dev/null
+	$(MAKE) -C $(B)/bash-build -j$(JOBS) >/dev/null
+
 # zlib, which mandoc links (it reads gzipped manual pages), into the
 # sysroot, and build/zlib-root for the card
 $(MR)/usr/lib/libz.so: $(B)/dl/zlib-$(ZLIB_VER).tar.gz $(LIBC)
@@ -572,7 +599,8 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
     $(B)/ppp-build/pppd/pppd $(B)/pppfresh $(B)/iputils-root/usr/bin/ping \
     $(B)/iproute2-root/sbin/ip $(B)/openssh-root/usr/sbin/sshd $(B)/shadow-root/usr/sbin/useradd \
     $(B)/sudo-root/usr/bin/sudo $(B)/vim-root/usr/bin/vim $(B)/nano-root/usr/bin/nano \
-    $(B)/less-root/usr/bin/less $(B)/mandoc-root/usr/bin/man $(B)/bootlog $(LIBC) $(ROOT_FILES)
+    $(B)/less-root/usr/bin/less $(B)/mandoc-root/usr/bin/man $(B)/bash-build/bash \
+    $(B)/bootlog $(LIBC) $(ROOT_FILES)
 	rm -rf $(B)/root
 	mkdir -p $(B)/root
 	cd $(B)/root && mkdir -p usr/bin usr/sbin usr/lib usr/share/man/man8 dev proc sys \
@@ -584,6 +612,10 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
 	$(MAKE) -C $(B)/sbase install DESTDIR=$(B)/root PREFIX=/usr >/dev/null
 	cp $(B)/sinit/sinit $(B)/root/usr/sbin/init
 	cp $(B)/dash-build/src/dash $(B)/root/usr/bin/sh
+	cp $(B)/bash-build/bash $(B)/root/usr/bin/bash
+	llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/bash
+	mkdir -p $(B)/root/usr/share/man/man1
+	cp $(B)/bash-$(BASH_VER)/doc/bash.1 $(B)/root/usr/share/man/man1/
 	cp $(B)/bootlog $(B)/root/usr/sbin/bootlog
 	cp $(B)/ppp-build/pppd/pppd $(B)/pppfresh $(B)/root/usr/sbin/
 	cp $(B)/ppp/pppd/pppd.8 $(B)/root/usr/share/man/man8/
@@ -760,6 +792,7 @@ clean:
 		$(B)/sudo-$(SUDO_VER) $(B)/sudo-build $(B)/sudo-root $(B)/vim-root \
 		$(B)/nano-$(NANO_VER) $(B)/nano-build $(B)/nano-root \
 		$(B)/less-$(LESS_VER) $(B)/less-build $(B)/less-root \
+		$(B)/bash-$(BASH_VER) $(B)/bash-build \
 		$(B)/zlib-$(ZLIB_VER) $(B)/zlib-root $(B)/mandoc-$(MANDOC_VER) $(B)/mandoc-root \
 		$(B)/ncurses-$(NCURSES_VER) $(B)/ncurses-build $(B)/ncurses-root \
 		$(B)/libedit-$(LIBEDIT_VER) $(B)/libedit-build $(B)/libedit-root
