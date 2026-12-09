@@ -1,6 +1,7 @@
 // Skink Max: the CPU's uncached accesses (VexiiRiscv's LsuPlugin bus).
 //
 //   0x0200_0000  the CLINT (skinkmax_clint)
+//   0x0C00_0000  the PLIC (skinkmax_plic)
 //   0x1000_0000  the log (write a byte)                    bring-up only
 //   0x1000_0008  the timebase: mtime's rate in Hz (read)   bring-up only
 //   0x1000_1000  the video registers (skinkmax_video)
@@ -45,6 +46,11 @@ module skinkmax_io
 	output            m_timer,
 	output            m_software,
 
+	// Device interrupts in, the PLIC's for the CPU out
+	input      [31:1] irq,
+	output            m_external,
+	output            s_external,
+
 	// The log's writes into the DDR3 (see skinkmax_ddr)
 	output reg        log_req = 0,
 	output reg [27:0] log_addr,
@@ -74,6 +80,7 @@ localparam [15:0] LOG_MAX    = 16'hFFF8;
 
 // Decoded by 64-bit word; the mask picks the bytes within it
 wire is_clint = cmd_address[31:16] == 16'h0200;
+wire is_plic  = cmd_address[31:26] == 6'b0000_11;     // 0x0C00_0000-0x0FFF_FFFF
 wire is_log   = cmd_address[31:3] == 29'h0200_0000;   // 0x1000_0000
 wire is_tb    = cmd_address[31:3] == 29'h0200_0001;   // 0x1000_0008
 wire is_video = cmd_address[31:12] == 20'h1000_1;
@@ -120,14 +127,31 @@ skinkmax_clint clint
 	.m_software(m_software)
 );
 
+wire [63:0] plic_rdata;
+wire        plic_rerror;
+skinkmax_plic plic
+(
+	.clk(clk),
+	.reset(reset),
+	.sel(take && is_plic),
+	.write(cmd_write),
+	.offset({cmd_address[25:3], 3'b000}),
+	.wdata(cmd_data),
+	.mask(cmd_mask),
+	.rdata(plic_rdata),
+	.rerror(plic_rerror),
+	.src(irq),
+	.eip({s_external, m_external})
+);
+
 // The answer: a cycle after the access is taken, or the SDRAM's word
-localparam [1:0] FROM_OTHER = 2'd0, FROM_CLINT = 2'd1, FROM_VIDEO = 2'd2, FROM_SDRAM = 2'd3;
-reg  [1:0] from = FROM_OTHER;
+typedef enum logic [2:0] {FROM_OTHER, FROM_CLINT, FROM_PLIC, FROM_VIDEO, FROM_SDRAM} from_t;
+from_t from = FROM_OTHER;
 reg [63:0] other_rdata;
 reg        other_error;
 always @(posedge clk) begin
 	rsp_valid   <= take && !reset && !(is_sdram && !cmd_write);
-	from        <= is_clint ? FROM_CLINT : is_video ? FROM_VIDEO : FROM_OTHER;
+	from        <= is_clint ? FROM_CLINT : is_plic ? FROM_PLIC : is_video ? FROM_VIDEO : FROM_OTHER;
 	other_rdata <= is_tb ? TIMEBASE_HZ : 64'd0;
 	other_error <= !(is_clint || is_log || is_tb || is_sdram) || (is_tb && cmd_write);
 
@@ -147,6 +171,7 @@ end
 always @* begin
 	case (from)
 		FROM_CLINT: begin rsp_data = clint_rdata; rsp_error = clint_rerror; end
+		FROM_PLIC:  begin rsp_data = plic_rdata;  rsp_error = plic_rerror;  end
 		FROM_VIDEO: begin rsp_data = video_rdata; rsp_error = video_error;  end
 		default:    begin rsp_data = other_rdata; rsp_error = other_error;  end
 	endcase

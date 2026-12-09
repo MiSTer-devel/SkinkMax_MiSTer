@@ -25,7 +25,7 @@ case "$DELAYS" in
 	*) echo "DELAYS: fast or slow" >&2; exit 1 ;;
 esac
 if [ -n "$TRACE_IO" ]; then OBJ=$OBJ-trace; DEFS="$DEFS +define+SKINKMAX_TRACE_IO"; fi
-SRC="rtl/vexii/VexiiRiscv.v rtl/skinkmax_cdc.sv rtl/skinkmax_clint.sv rtl/skinkmax_io.sv
+SRC="rtl/vexii/VexiiRiscv.v rtl/skinkmax_cdc.sv rtl/skinkmax_clint.sv rtl/skinkmax_plic.sv rtl/skinkmax_io.sv
 	rtl/skinkmax_ddr.sv rtl/skinkmax_sdram.sv rtl/skinkmax_video.sv rtl/skinkmax_soc.sv
 	sim/sdram_chip.sv sim/tb_soc.sv"
 if [ ! -x $OBJ/Vtb_soc ] || [ -n "$(find $SRC -newer $OBJ/Vtb_soc)" ]; then

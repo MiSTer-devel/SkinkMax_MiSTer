@@ -1,8 +1,8 @@
 // Skink Max: the CPU and everything it reaches.
 //
-// Bring-up steps 1 and 2 (docs/skink-max.md): VexiiRiscv, the DDR3 as RAM
-// at 0x80000000, the CLINT, the log, and the framebuffer in the SDRAM at
-// 0x60000000. There's no boot ROM yet: MiSTer's loader sends the program
+// Bring-up steps 1 to 3 (docs/skink-max.md): VexiiRiscv, the DDR3 as RAM
+// at 0x80000000, the CLINT and PLIC, the log, and the framebuffer in the
+// SDRAM at 0x60000000. There's no boot ROM yet: MiSTer's loader sends the program
 // (boot1.rom, or the OSD's "Load program") into the bottom of RAM, and the
 // CPU starts there once it's in. Until a program has arrived the CPU is held
 // in reset.
@@ -123,7 +123,8 @@ wire [31:0] io_cmd_address;
 wire [63:0] io_cmd_data, io_rsp_data;
 wire  [7:0] io_cmd_mask;
 wire [63:0] mtime;
-wire        m_timer, m_software;
+wire        m_timer, m_software, m_external, s_external;
+wire [31:1] irq;
 
 VexiiRiscv cpu
 (
@@ -157,8 +158,8 @@ VexiiRiscv cpu
 	.PrivilegedPlugin_logic_rdtime(mtime),
 	.PrivilegedPlugin_logic_harts_0_int_m_timer(m_timer),
 	.PrivilegedPlugin_logic_harts_0_int_m_software(m_software),
-	.PrivilegedPlugin_logic_harts_0_int_m_external(1'b0),
-	.PrivilegedPlugin_logic_harts_0_int_s_external(1'b0),
+	.PrivilegedPlugin_logic_harts_0_int_m_external(m_external),
+	.PrivilegedPlugin_logic_harts_0_int_s_external(s_external),
 
 	.LsuPlugin_logic_bus_cmd_valid(io_cmd_valid),
 	.LsuPlugin_logic_bus_cmd_ready(io_cmd_ready),
@@ -205,6 +206,9 @@ skinkmax_io #(.TIMEBASE_HZ(CLK_HZ)) io
 	.mtime(mtime),
 	.m_timer(m_timer),
 	.m_software(m_software),
+	.irq(irq),
+	.m_external(m_external),
+	.s_external(s_external),
 	.log_req(log_req),
 	.log_addr(log_addr),
 	.log_data(log_data),
@@ -343,7 +347,10 @@ skinkmax_sdram sdram
 );
 assign {SDRAM_DQMH, SDRAM_DQML} = sd_dqm;
 
-// The vblank interrupt waits for the PLIC (bring-up step 3)
+// Device interrupts, the PLIC's sources: 1 the video's vblank
+wire video_irq;
+assign irq = {30'd0, video_irq};
+
 skinkmax_video video
 (
 	.clk_sys(clk),
@@ -356,7 +363,7 @@ skinkmax_video video
 	.reg_mask(io_cmd_mask),
 	.reg_rdata(video_rdata),
 	.reg_error(video_error),
-	.irq(),
+	.irq(video_irq),
 	.clk_mem(clk_mem),
 	.fb_valid(fb_valid),
 	.fb_addr(fb_addr),
