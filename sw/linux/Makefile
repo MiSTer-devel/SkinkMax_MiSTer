@@ -6,6 +6,10 @@
 #   make card       build/card.img, a whole card to write with any imaging
 #                   tool: SKINKMAX.BIN on FAT32 (256 MiB), and the root
 #                   filesystem on ext4 (1 GiB)
+#   make repo       build/repo, the package repository: riscv64/'s packages,
+#                   and its index, Packages.adb, signed with $(APK_KEY)
+#   make apk-key    $(APK_KEY), the key that signs them, once
+#   make publish    build/repo onto the repository's server ($(REPO_DEST))
 #   make musl       build/musl, the C library for the card's programs, laid
 #                   out as on the card (/usr/include, /usr/lib, the dynamic
 #                   linker at /lib/ld-musl-riscv64.so.1) with the kernel's
@@ -40,7 +44,9 @@
 #     arping) and iproute2 (ip, ss); OpenSSH, whose sshd rc.init starts.
 #     shadow's useradd and the other tools for accounts and groups; sudo,
 #     for the wheel group. Vim (vi too) and nano; less; mandoc's man, with
-#     zlib, which it links.
+#     zlib, which it links. ALSA's library and utilities, and sbiload.
+#     apk-tools' apk, the package manager, on OpenSSL's libraries; its
+#     database starts empty, and build/repo has the packages it installs.
 #   musl, from the checkout in $(MUSL) (~/musl by default), built out of its
 #     tree; its compiler runtime is LLVM's compiler-rt builtins (no libgcc),
 #     built from the release matching Debian 12's clang-19
@@ -49,7 +55,7 @@
 # sha256sums.asc, OpenSBI, sinit, sbase, ubase, dash, pppd and Vim by
 # their commits (dash's, its v0.5.13.6 release; pppd's, v2.5.5; Vim's,
 # v9.2.1501), ncurses, libedit, iputils, iproute2, OpenSSH, shadow, sudo,
-# less, nano, zlib and mandoc as below, compiler-rt and LLVM's CMake
+# less, nano, zlib, mandoc, ALSA's, OpenSSL and apk-tools as below, compiler-rt and LLVM's CMake
 # modules by the SHA-256 of the release files whose signatures (LLVM's
 # release-keys.asc, Tobias Hieta's key) checked good.
 # Everything builds with Clang and
@@ -58,7 +64,8 @@
 # vDSO or OpenSBI, which are position-independent. Also needs dtc and the
 # usual kernel build tools (flex, bison, bc, cpio), CMake for compiler-rt,
 # and autoconf and automake for dash, and libtool too for pppd; Meson and
-# Ninja for iputils.
+# Ninja for iputils and apk-tools, and fakeroot for apk's packages and
+# database. Lua, for apk's build, is built here from its release.
 
 LLVM_SUFFIX ?= -19
 JOBS  ?= $(shell nproc)
@@ -154,6 +161,20 @@ ALSA_UTILS_SHA := 092399d5e8749a1d5e188e393157521cec4b75693b60ebb79bbce728cff223
 ALSA_TOOLS_VER := 1.2.15
 ALSA_TOOLS_URL := https://www.alsa-project.org/files/pub/tools/alsa-tools-$(ALSA_TOOLS_VER).tar.bz2
 ALSA_TOOLS_SHA := 800498d35233672ef67f4bf74cc6e1d37e1fe70c0540e2d2e062f2319e7b5df7
+# OpenSSL, its long-term 3.5 release, signed by OpenSSL's key
+# B146647E45A7B33947AB226B2A2C87D161692D40 (openssl-library.org's
+# pubkeys.asc); apk-tools, Alpine's package manager, its SHA-512 the one in
+# Alpine's APKBUILD for it
+OPENSSL_VER := 3.5.10
+OPENSSL_URL := https://github.com/openssl/openssl/releases/download/openssl-$(OPENSSL_VER)/openssl-$(OPENSSL_VER).tar.gz
+OPENSSL_SHA := 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+APK_VER     := 3.0.11
+APK_URL     := https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v$(APK_VER)/apk-tools-v$(APK_VER).tar.gz
+APK_SHA     := 6098fed5888a392bf5337a728a78ce1707a28cf9ec2650f078e29f21e9bc926f
+# Lua, by the SHA-256 on lua.org's download page
+LUA_VER     := 5.5.1
+LUA_URL     := https://www.lua.org/ftp/lua-$(LUA_VER).tar.gz
+LUA_SHA     := 1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce
 PPP_URL      := https://github.com/ppp-project/ppp.git
 PPP_COMMIT   := 4dc474cacfa045d1ee1b10c388d8c864e3ed3b30
 
@@ -262,7 +283,7 @@ $(B)/dl/sudo-$(SUDO_VER).tar.gz:
 	echo "$(SUDO_SHA)  $@.part" | sha256sum -c --quiet
 	mv $@.part $@
 
-# bash, less, nano, zlib, mandoc and ALSA's: $(1) the name, $(2) its variables' prefix,
+# bash, less, nano, zlib, mandoc, ALSA's, OpenSSL, apk-tools and Lua: $(1) the name, $(2) its variables' prefix,
 # $(3) the file's suffix
 define tarball
 $(B)/dl/$(1)-$$($(2)_VER).$(3):
@@ -279,6 +300,9 @@ $(eval $(call tarball,mandoc,MANDOC,tar.gz))
 $(eval $(call tarball,alsa-lib,ALSA_LIB,tar.bz2))
 $(eval $(call tarball,alsa-utils,ALSA_UTILS,tar.bz2))
 $(eval $(call tarball,alsa-tools,ALSA_TOOLS,tar.bz2))
+$(eval $(call tarball,openssl,OPENSSL,tar.gz))
+$(eval $(call tarball,apk-tools,APK,tar.gz))
+$(eval $(call tarball,lua,LUA,tar.gz))
 
 # compiler-rt, and the CMake modules it shares with the rest of LLVM
 $(B)/%-$(LLVM_VER).src.tar.xz:
@@ -406,12 +430,15 @@ $(B)/ppp-build/pppd/pppd: $(B)/ppp/.cloned $(LIBC)
 		--disable-plugins --disable-ipv6cp --disable-shared >/dev/null
 	$(MAKE) -C $(B)/ppp-build/pppd -j$(JOBS) >/dev/null
 
-# Meson's description of the board's compiler, for iputils
+# Meson's description of the board's compiler, for iputils and apk-tools;
+# pkg-config kept to the sysroot
 $(B)/meson-cross.ini: Makefile
 	@mkdir -p $(B)
 	printf '%s\n' "[binaries]" \
 		"c = ['clang$(LLVM_SUFFIX)', '--target=$(TRIPLE)', '-march=rv64imafdc_zicsr_zifencei', '-mabi=lp64d', '--sysroot=$(MR)', '-resource-dir=$(RES)', '-include', 'stdc-predef.h']" \
-		"ar = 'llvm-ar$(LLVM_SUFFIX)'" "strip = 'llvm-strip$(LLVM_SUFFIX)'" "" \
+		"ar = 'llvm-ar$(LLVM_SUFFIX)'" "strip = 'llvm-strip$(LLVM_SUFFIX)'" \
+		"pkg-config = 'pkg-config'" "" \
+		"[properties]" "sys_root = '$(MR)'" "pkg_config_libdir = '$(MR)/usr/lib/pkgconfig'" "" \
 		"[built-in options]" "c_args = ['-O2']" \
 		"c_link_args = ['-rtlib=compiler-rt', '-unwindlib=none', '-fuse-ld=lld$(LLVM_SUFFIX)']" "" \
 		"[host_machine]" "system = 'linux'" "cpu_family = 'riscv64'" "cpu = 'riscv64'" \
@@ -643,6 +670,115 @@ $(B)/alsa-tools-root/usr/bin/sbiload: $(B)/dl/alsa-tools-$(ALSA_TOOLS_VER).tar.b
 	$(MAKE) -C $(B)/sbiload-build -j$(JOBS) >/dev/null
 	$(MAKE) -C $(B)/sbiload-build install DESTDIR=$(B)/alsa-tools-root >/dev/null
 
+# OpenSSL's libraries, libcrypto and libssl, which apk links (signatures,
+# and HTTPS); no openssl command, documents or tests. Into the sysroot, and
+# build/openssl-root for the card
+$(MR)/usr/lib/libcrypto.so: $(B)/dl/openssl-$(OPENSSL_VER).tar.gz $(LIBC)
+	rm -rf $(B)/openssl-$(OPENSSL_VER) $(B)/openssl-root
+	tar -C $(B) -xf $<
+	cd $(B)/openssl-$(OPENSSL_VER) && ./Configure linux64-riscv64 --prefix=/usr --libdir=lib \
+		--openssldir=/etc/ssl shared no-apps no-docs no-tests \
+		CC="$(UCCL)" AR=llvm-ar$(LLVM_SUFFIX) RANLIB=llvm-ranlib$(LLVM_SUFFIX) >/dev/null
+	$(MAKE) -C $(B)/openssl-$(OPENSSL_VER) -j$(JOBS) build_libs >/dev/null
+	$(MAKE) -C $(B)/openssl-$(OPENSSL_VER) install_runtime_libs DESTDIR=$(B)/openssl-root >/dev/null
+	$(MAKE) -C $(B)/openssl-$(OPENSSL_VER) install_dev DESTDIR=$(MR) >/dev/null
+	touch $@
+
+# apk-tools, Alpine's package manager, built twice from the one tree: apk
+# for the card, into build/apk-root, and apk for this machine, which makes
+# the packages and the repository's index (build/apk-host/src/apk). Its
+# library linked in; its help built in, made from its manual pages by its
+# Lua script, run by this machine's Lua (below); no zstd, manual pages
+# (they need scdoc), Lua or Python bindings, or tests
+APK_SRC  := $(B)/apk-tools-v$(APK_VER)
+HOST_LUA := $(B)/lua-host/src/lua
+APK_OPTS := --buildtype=plain -Ddefault_library=static -Dzstd=disabled -Ddocs=disabled \
+	-Dhelp=enabled -Dlua_bin=$(HOST_LUA) -Dlua=disabled -Dpython=disabled -Dtests=disabled
+APK_HOST := $(B)/apk-host/src/apk
+
+# Lua for this machine, just the interpreter, for apk's build
+$(HOST_LUA): $(B)/dl/lua-$(LUA_VER).tar.gz
+	rm -rf $(B)/lua-host
+	mkdir -p $(B)/lua-host
+	tar -C $(B)/lua-host --strip-components=1 -xf $<
+	$(MAKE) -C $(B)/lua-host posix >/dev/null
+
+$(APK_SRC)/meson.build: $(B)/dl/apk-tools-$(APK_VER).tar.gz
+	rm -rf $(APK_SRC)
+	tar -C $(B) -xf $<
+	touch $@
+
+$(B)/apk-root/usr/bin/apk: $(APK_SRC)/meson.build $(B)/meson-cross.ini $(MR)/usr/lib/libcrypto.so \
+    $(MR)/usr/lib/libz.so $(HOST_LUA)
+	rm -rf $(B)/apk-build $(B)/apk-root
+	meson setup $(B)/apk-build $(APK_SRC) --cross-file $(B)/meson-cross.ini --prefix=/usr \
+		--sysconfdir=/etc -Darch=riscv64 $(APK_OPTS) >/dev/null
+	ninja -C $(B)/apk-build >/dev/null
+	DESTDIR=$(B)/apk-root meson install -C $(B)/apk-build --no-rebuild >/dev/null
+
+$(APK_HOST): $(APK_SRC)/meson.build $(HOST_LUA)
+	rm -rf $(B)/apk-host
+	meson setup $(B)/apk-host $(APK_SRC) $(APK_OPTS) >/dev/null
+	ninja -C $(B)/apk-host src/apk >/dev/null
+
+# ---- Packages ----
+
+# The key packages and the index are signed with, kept out of the tree
+# (make apk-key makes it, once); its public half goes in the card's
+# /etc/apk/keys, so the card's apk trusts what it signs
+APK_KEY ?= $(HOME)/keys/skinkmax-packages.rsa
+APK_PUB := root/etc/apk/keys/skinkmax-packages.rsa.pub
+
+apk-key:
+	@test ! -e $(APK_KEY) || { echo "$(APK_KEY) is there already" >&2; exit 1; }
+	mkdir -p $(dir $(APK_KEY))
+	(umask 077 && openssl genrsa -out $(APK_KEY) 4096)
+	mkdir -p $(dir $(APK_PUB))
+	openssl rsa -in $(APK_KEY) -pubout -out $(APK_PUB)
+
+# The repository: build/repo, its packages and index in riscv64/, as apk
+# looks for them
+REPO := $(B)/repo/riscv64
+PACKAGES :=
+
+# A package from build/pkg/$(1), which build/pkg/$(1).stamp lays out as on
+# the card: $(1) its name, $(2) its version and release, $(3) what it is,
+# $(4) its licence, $(5) where it's from. Made as root (fakeroot), so its
+# files are root's
+define package
+$(REPO)/$(1)-$(2).apk: $(B)/pkg/$(1).stamp $(APK_HOST)
+	@mkdir -p $(REPO)
+	fakeroot $(APK_HOST) mkpkg --files $(B)/pkg/$(1) --output $$@ --sign-key $(APK_KEY) \
+		-I name:$(1) -I version:$(2) -I arch:riscv64 -I "description:$(3)" \
+		-I license:$(4) -I url:$(5)
+PACKAGES += $(REPO)/$(1)-$(2).apk
+endef
+
+# ALSA's utilities, as the card has them: no udev rule (there's no udev),
+# the programs stripped
+$(B)/pkg/alsa-utils.stamp: $(B)/alsa-utils-root/usr/bin/aplay
+	rm -rf $(B)/pkg/alsa-utils
+	mkdir -p $(B)/pkg/alsa-utils/usr
+	cp -R $(B)/alsa-utils-root/usr/bin $(B)/alsa-utils-root/usr/sbin $(B)/alsa-utils-root/usr/share \
+		$(B)/pkg/alsa-utils/usr/
+	cd $(B)/pkg/alsa-utils/usr && llvm-strip$(LLVM_SUFFIX) $$(find bin sbin -type f ! -name '*.sh')
+	touch $@
+$(eval $(call package,alsa-utils,$(ALSA_UTILS_VER)-r0,ALSA's utilities,GPL-2.0-or-later,https://www.alsa-project.org))
+
+$(REPO)/Packages.adb: $(PACKAGES) $(APK_HOST)
+	$(APK_HOST) mkndx --allow-untrusted --output $@ --sign-key $(APK_KEY) $(PACKAGES)
+
+repo: $(REPO)/Packages.adb
+
+# The repository's home, which make publish copies build/repo to (rsync,
+# over REPO_SSH): for now the test server, which serves it over HTTP on
+# 8090, as the card's /etc/apk/repositories has it
+REPO_DEST ?= claude@192.168.12.215:skinkmax-repo/
+REPO_SSH  ?= ssh
+
+publish: $(REPO)/Packages.adb
+	rsync -a --delete -e "$(REPO_SSH)" $(B)/repo/ $(REPO_DEST)
+
 # pppd's connect program for the link to the MiSTer (pppfresh.c)
 $(B)/pppfresh: pppfresh.c $(LIBC)
 	$(UCC) -O2 -Wall -Wextra $(ULDFLAGS) -s $< -o $@
@@ -662,7 +798,7 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
     $(B)/sudo-root/usr/bin/sudo $(B)/vim-root/usr/bin/vim $(B)/nano-root/usr/bin/nano \
     $(B)/less-root/usr/bin/less $(B)/mandoc-root/usr/bin/man $(B)/bash-build/bash \
     $(B)/alsa-utils-root/usr/bin/aplay $(B)/alsa-tools-root/usr/bin/sbiload \
-    $(B)/bootlog $(LIBC) $(ROOT_FILES)
+    $(B)/apk-root/usr/bin/apk $(APK_HOST) $(B)/bootlog $(LIBC) $(ROOT_FILES)
 	rm -rf $(B)/root
 	mkdir -p $(B)/root
 	cd $(B)/root && mkdir -p usr/bin usr/sbin usr/lib usr/share/man/man8 dev proc sys \
@@ -747,6 +883,14 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
 	cp -R $(B)/alsa-tools-root/usr/. $(B)/root/usr/
 	cd $(B)/alsa-utils-root/usr && llvm-strip$(LLVM_SUFFIX) $$(find bin sbin -type f ! -name '*.sh' \
 		| sed 's|^|$(B)/root/usr/|') $(B)/root/usr/bin/sbiload
+	@# apk, and OpenSSL's libraries, which it links; its trusted key is in
+	@# root/etc/apk/keys. Its database, of nothing installed yet, made by
+	@# this machine's apk as root (fakeroot), as the card's would make it
+	cp $(B)/apk-root/usr/bin/apk $(B)/root/usr/bin/
+	cp $(B)/openssl-root/usr/lib/libcrypto.so.3 $(B)/openssl-root/usr/lib/libssl.so.3 $(B)/root/usr/lib/
+	llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/apk
+	llvm-strip$(LLVM_SUFFIX) --strip-unneeded $(B)/root/usr/lib/libcrypto.so.3 $(B)/root/usr/lib/libssl.so.3
+	fakeroot $(APK_HOST) --root $(B)/root --arch riscv64 --initdb add >/dev/null
 	cp $(LIBC) $(B)/root/usr/lib/
 	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(B)/root/usr/lib/
 	@# ubase's su and passwd, set-user-ID root, as every system has them:
@@ -873,7 +1017,9 @@ clean:
 		$(B)/libedit-$(LIBEDIT_VER) $(B)/libedit-build $(B)/libedit-root \
 		$(B)/alsa-lib-$(ALSA_LIB_VER) $(B)/alsa-lib-build $(B)/alsa-lib-root \
 		$(B)/alsa-utils-$(ALSA_UTILS_VER) $(B)/alsa-utils-build $(B)/alsa-utils-root \
-		$(B)/alsa-tools-$(ALSA_TOOLS_VER) $(B)/sbiload-build $(B)/alsa-tools-root
+		$(B)/alsa-tools-$(ALSA_TOOLS_VER) $(B)/sbiload-build $(B)/alsa-tools-root \
+		$(B)/openssl-$(OPENSSL_VER) $(B)/openssl-root \
+		$(APK_SRC) $(B)/apk-build $(B)/apk-root $(B)/apk-host $(B)/pkg $(B)/repo $(B)/lua-host
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
 	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.patched $(B)/ubase/.built $(B)/dash/.patched
 
@@ -884,4 +1030,4 @@ card: $(B)/card.img
 $(B)/card.img: $(B)/SKINKMAX.BIN $(B)/root.stamp ../../tools/mkcard.sh
 	../../tools/mkcard.sh $@ 256 $(B)/SKINKMAX.BIN 1024 $(B)/root
 
-.PHONY: all card clean musl
+.PHONY: all card clean musl repo apk-key publish
