@@ -14,6 +14,8 @@
 //     chip's clock), D_OUT (our pins to the chip) and D_IN (back).
 //   * The screen: every frame that differs from the last is written to
 //     FRAMES/frame_NNN.ppm, and each frame's size is checked.
+//   * The I/O board's SD slot: an SD card in SPI mode (sd_card.sv) holding
+//     the image +sd names, or none (MISO pulled up), with D_SD each way.
 //
 // The clocks drift against each other (their periods rounded to 1 ps), as
 // the design treats them as unrelated.
@@ -24,12 +26,14 @@
 //   +rom=FILE      the program (default sw/bringup/build-sim/boot1.rom)
 //   +frames=DIR    where frames go (default sim/frames)
 //   +cycles=N      the most clk_sys cycles to run
+//   +sd=FILE       the card's image, if there's a card
 
 module tb_soc
 #(
 	parameter real D_CLK = 4.0,
 	parameter real D_OUT = 4.0,
-	parameter real D_IN  = 1.5
+	parameter real D_IN  = 1.5,
+	parameter real D_SD  = 3.0
 );
 
 // ---- Clocks: 70 MHz, 116.67 MHz, 25 MHz ----
@@ -58,6 +62,8 @@ wire [12:0] SDRAM_A;
 wire [15:0] SDRAM_DQ_O;
 wire [15:0] SDRAM_DQ;
 
+wire        SD_SCK, SD_MOSI, SD_CS, SD_MISO;
+
 wire        HBlank, VBlank, HSync, VSync;
 wire  [7:0] R, G, B;
 
@@ -73,6 +79,7 @@ skinkmax_soc soc
 	.SDRAM_nCS(SDRAM_nCS), .SDRAM_nRAS(SDRAM_nRAS), .SDRAM_nCAS(SDRAM_nCAS), .SDRAM_nWE(SDRAM_nWE),
 	.SDRAM_BA(SDRAM_BA), .SDRAM_A(SDRAM_A), .SDRAM_DQML(SDRAM_DQML), .SDRAM_DQMH(SDRAM_DQMH),
 	.SDRAM_DQ_O(SDRAM_DQ_O), .SDRAM_DQ_OE(SDRAM_DQ_OE), .SDRAM_DQ_I(SDRAM_DQ),
+	.SD_SCK(SD_SCK), .SD_MOSI(SD_MOSI), .SD_CS(SD_CS), .SD_MISO(SD_MISO),
 	.HBlank(HBlank), .VBlank(VBlank), .HSync(HSync), .VSync(VSync), .R(R), .G(G), .B(B)
 );
 
@@ -116,6 +123,24 @@ sdram_chip chip1
 	.ba(chip_in[14:13]), .a(chip_in[12:0]), .dqml(chip_in[11]), .dqmh(chip_in[12]),
 	.dq_i(chip_dq_i), .host_oe(host_oe), .dq_o(chip1_dq), .dq_oe(chip1_oe)
 );
+
+// ---- The SD slot ----
+string sd_path;
+bit    sd_present = 0;
+reg    card_sck = 0, card_mosi = 1, card_cs_n = 1, card_miso_back = 1;
+wire   card_miso;
+always @(SD_SCK)    card_sck  <= #(D_SD) SD_SCK;
+always @(SD_MOSI)   card_mosi <= #(D_SD) SD_MOSI;
+always @(SD_CS)     card_cs_n <= #(D_SD) SD_CS;
+always @(card_miso) card_miso_back <= #(D_SD) card_miso;
+assign SD_MISO = sd_present ? card_miso_back : 1'b1;
+
+sd_card card(.sck(card_sck), .cs_n(card_cs_n || !sd_present), .mosi(card_mosi), .miso(card_miso));
+
+initial if ($value$plusargs("sd=%s", sd_path)) begin
+	sd_present = 1;
+	card.load(sd_path);
+end
 
 // ---- The DDR3 ----
 localparam longint WINDOW_BASE  = 64'h3000_0000 / 8;   // DDRAM_ADDR of the window's start

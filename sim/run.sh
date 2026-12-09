@@ -10,6 +10,7 @@
 #   DELAYS=slow  controller's read timing allows (skinkmax_sdram.sv), each a
 #                model of its own; the default is in between
 #   SEED=n       repeat a run's random start (it's printed)
+#   SD=FILE      a card in the SD slot holding the image FILE (sim/sd_card.sv)
 #
 # Needs Verilator 5 with --timing: YosysHQ's OSS CAD Suite in ~/oss-cad-suite,
 # or VERILATOR=.
@@ -25,9 +26,9 @@ case "$DELAYS" in
 	*) echo "DELAYS: fast or slow" >&2; exit 1 ;;
 esac
 if [ -n "$TRACE_IO" ]; then OBJ=$OBJ-trace; DEFS="$DEFS +define+SKINKMAX_TRACE_IO"; fi
-SRC="rtl/vexii/VexiiRiscv.v rtl/skinkmax_cdc.sv rtl/skinkmax_clint.sv rtl/skinkmax_plic.sv rtl/skinkmax_io.sv
+SRC="rtl/vexii/VexiiRiscv.v rtl/skinkmax_cdc.sv rtl/skinkmax_clint.sv rtl/skinkmax_plic.sv rtl/skinkmax_spi.sv rtl/skinkmax_io.sv
 	rtl/skinkmax_ddr.sv rtl/skinkmax_sdram.sv rtl/skinkmax_video.sv rtl/skinkmax_soc.sv
-	sim/sdram_chip.sv sim/tb_soc.sv"
+	sim/sdram_chip.sv sim/sd_card.sv sim/tb_soc.sv"
 if [ ! -x $OBJ/Vtb_soc ] || [ -n "$(find $SRC -newer $OBJ/Vtb_soc)" ]; then
 	mkdir -p $OBJ
 	# shellcheck disable=SC2086
@@ -43,4 +44,5 @@ CYCLES=${2:-400000000}
 # Registers start at random values, a different set each run (SEED=n repeats one)
 SEED=${SEED:-$(( $(od -An -N2 -tu2 /dev/urandom) + 1 ))}
 echo "seed $SEED" >&2
-exec $OBJ/Vtb_soc +verilator+rand+reset+2 +verilator+seed+$SEED +rom="$ROM" +cycles="$CYCLES" +frames=sim/frames
+exec $OBJ/Vtb_soc +verilator+rand+reset+2 +verilator+seed+$SEED +rom="$ROM" +cycles="$CYCLES" +frames=sim/frames \
+	${SD:+"+sd=$SD"}
