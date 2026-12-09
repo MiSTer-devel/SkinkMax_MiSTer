@@ -19,9 +19,9 @@
 #   Linux, the long-term 6.18 release: allnoconfig plus kernel.config; its
 #     root is the card's ext4 partition, through our driver for the card
 #     (skinkmax_sd.c); our drivers for the mouse and pads (skinkmax_input.c),
-#     the sound (skinkmax_sound.c) and the random number generator
-#     (skinkmax_rng.c); the kernel's own for the clock and
-#     the keyboard
+#     the sound (skinkmax_sound.c), the random number generator
+#     (skinkmax_rng.c) and the framebuffer (skinkmax_fb.c); the kernel's
+#     own for the clock and the keyboard
 #   The root filesystem: the userland, on musl's /usr/lib/libc.so with the
 #     dynamic linker's name for it, everything in /usr, with /bin, /sbin and
 #     /lib links to /usr's, as Debian's and Fedora's are. suckless's sinit is
@@ -690,7 +690,8 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
 # Our drivers go into the kernel's tree beside its own of their kind, each
 # with its Kconfig entry (Kconfig.<driver>): the card's with the MMC hosts,
 # the mouse and pads' with the miscellaneous input drivers, the sound's with
-# the generic sound drivers, the random number generator's with the others
+# the generic sound drivers, the random number generator's with the others,
+# the framebuffer's with the fbdev drivers
 DRIVERS :=
 
 # $(1) the driver, $(2) its directory in the tree, $(3) its Kconfig symbol
@@ -705,6 +706,7 @@ $(eval $(call driver,skinkmax_sd,drivers/mmc/host,MMC_SKINKMAX))
 $(eval $(call driver,skinkmax_input,drivers/input/misc,INPUT_SKINKMAX))
 $(eval $(call driver,skinkmax_sound,sound/drivers,SND_SKINKMAX))
 $(eval $(call driver,skinkmax_rng,drivers/char/hw_random,HW_RANDOM_SKINKMAX))
+$(eval $(call driver,skinkmax_fb,drivers/video/fbdev,FB_SKINKMAX))
 
 $(KO)/.config: kernel.config $(DRIVERS)
 	@mkdir -p $(KO)

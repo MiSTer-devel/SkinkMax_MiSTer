@@ -136,14 +136,15 @@
 			snps,uart-16550-compatible;
 		};
 
-		// Set up by OpenSBI's console (sw/opensbi/skinkmax/console.c)
-		framebuffer@60000000 {
-			compatible = "simple-framebuffer";
-			reg = <0x0 0x60000000 0x0 0x96000>;
-			width = <640>;
-			height = <480>;
-			stride = <1280>;
-			format = "r5g6b5";
+		// The video (rtl/skinkmax_video.sv), skinkmax_fb.c: its
+		// registers, and the SDRAM, all video memory, which OpenSBI's
+		// console (sw/opensbi/skinkmax/console.c) left showing 640x480
+		// RGB565 from its start
+		video@10001000 {
+			compatible = "skinkmax,video";
+			reg = <0x0 0x10001000 0x0 0x800>,
+			      <0x0 0x60000000 0x0 0x8000000>;
+			interrupts-extended = <&plic 1>;
 		};
 	};
 };
