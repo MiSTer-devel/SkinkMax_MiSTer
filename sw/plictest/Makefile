@@ -3,10 +3,8 @@
 # boot1.rom, or load it from the OSD). `make SIM=1` builds a short version
 # for the simulation (sim/) into build-sim/, counting fewer interrupts.
 
-CROSS   ?= riscv64-unknown-elf-
-CC      := $(CROSS)gcc
-OBJCOPY := $(CROSS)objcopy
 LIB     := ../lib
+include $(LIB)/toolchain.mk
 
 ARCH   := -march=rv64imafdc_zicsr_zifencei -mabi=lp64d -mcmodel=medany
 CFLAGS := $(ARCH) -O2 -ffreestanding -fno-builtin -Wall -I $(LIB)
@@ -34,7 +32,7 @@ $(B)/start.o: $(LIB)/start.S
 	$(CC) $(ARCH) -c $< -o $@
 
 $(B)/plictest.elf: $(OBJS) $(LIB)/link.ld
-	$(CC) $(ARCH) -nostdlib -T $(LIB)/link.ld $(OBJS) -lgcc -o $@
+	$(CC) $(ARCH) $(LDFLAGS) -T $(LIB)/link.ld $(OBJS) -o $@
 
 $(B)/boot1.rom: $(B)/plictest.elf
 	$(OBJCOPY) -O binary $< $@

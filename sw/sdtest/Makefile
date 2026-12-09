@@ -4,10 +4,8 @@
 # It uses the boot loader's byte-by-byte card code (../boot/sd.c) to check
 # the engine against.
 
-CROSS   ?= riscv64-unknown-elf-
-CC      := $(CROSS)gcc
-OBJCOPY := $(CROSS)objcopy
 LIB     := ../lib
+include $(LIB)/toolchain.mk
 BOOT    := ../boot
 
 ARCH   := -march=rv64imafdc_zicsr_zifencei -mabi=lp64d -mcmodel=medany
@@ -40,7 +38,7 @@ $(B)/start.o: $(LIB)/start.S
 	$(CC) $(ARCH) -c $< -o $@
 
 $(B)/sdtest.elf: $(OBJS) $(LIB)/link.ld
-	$(CC) $(ARCH) -nostdlib -T $(LIB)/link.ld $(OBJS) -lgcc -o $@
+	$(CC) $(ARCH) $(LDFLAGS) -T $(LIB)/link.ld $(OBJS) -o $@
 
 $(B)/boot1.rom: $(B)/sdtest.elf
 	$(OBJCOPY) -O binary $< $@
