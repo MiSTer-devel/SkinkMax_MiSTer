@@ -85,9 +85,11 @@
 			mmc@0 {
 				compatible = "mmc-spi-slot";
 				reg = <0>;
-				// 70 MHz / 6 = 11.7 MHz (divider 2): MISO is read within a half
-				// period, so faster is left until it is measured
-				spi-max-frequency = <11666667>;
+				// 70 MHz / 4 = 17.5 MHz (divider 1), the fastest the controller
+				// runs. spi-sifive polls at 12.8 MHz and up (1.6 MHz per FIFO
+				// entry); slower, it waits for an interrupt every 8 bytes, and
+				// 11.7 MHz measured 113 KB/s reading against 17.5 MHz's 538
+				spi-max-frequency = <17500000>;
 				voltage-ranges = <3300 3300>;
 				disable-wp;
 			};

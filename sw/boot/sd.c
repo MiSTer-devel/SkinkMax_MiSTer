@@ -12,7 +12,7 @@
 #include "skinkmax.h"
 
 #define DIV_INIT 87   // 70 MHz / (2 * 88): 398 kHz, under the 400 kHz limit
-#define DIV_FAST 2    // 70 MHz / 6: 11.7 MHz
+#define DIV_FAST 1    // 70 MHz / 4: 17.5 MHz, the controller's fastest
 
 static int block_addressed;
 static uint16_t crc_table[256];
