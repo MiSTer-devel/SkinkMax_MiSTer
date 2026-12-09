@@ -31,8 +31,9 @@
 #     files are in root/: rc.init and rc.shutdown, and /etc. /sbin/bootlog
 #     (bootlog.c), which rc.init runs, puts the kernel's log and the DDR3
 #     port's counters in the bring-up log. pppd makes the network's link
-#     to the MiSTer over the serial port; /run is a tmpfs, with /var/run
-#     and /var/lock in it.
+#     to the MiSTer over the serial port, after /sbin/pppfresh (pppfresh.c)
+#     has made sure the MiSTer's end is a fresh one; /run is a tmpfs, with
+#     /var/run and /var/lock in it.
 #   musl, from the checkout in $(MUSL) (~/musl by default), built out of its
 #     tree; its compiler runtime is LLVM's compiler-rt builtins (no libgcc),
 #     built from the release matching Debian 12's clang-19
@@ -202,6 +203,10 @@ $(B)/ppp-build/pppd/pppd: $(B)/ppp/.cloned $(LIBC)
 		--disable-plugins --disable-ipv6cp --disable-shared >/dev/null
 	$(MAKE) -C $(B)/ppp-build/pppd -j$(JOBS) >/dev/null
 
+# pppd's connect program for the link to the MiSTer (pppfresh.c)
+$(B)/pppfresh: pppfresh.c $(LIBC)
+	$(UCC) -O2 -Wall -Wextra $(ULDFLAGS) -s $< -o $@
+
 $(B)/bootlog: bootlog.c $(LIBC)
 	$(UCC) -O2 -Wall $(ULDFLAGS) -s $< -o $@
 
@@ -212,7 +217,7 @@ ROOT_FILES := $(shell find root -type f)
 # one; their manual pages in /usr/share/man, for a reader to come. sbase
 # is built for /usr too, where bc looks for its library.
 $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-build/src/dash \
-    $(B)/ppp-build/pppd/pppd $(B)/bootlog $(LIBC) $(ROOT_FILES)
+    $(B)/ppp-build/pppd/pppd $(B)/pppfresh $(B)/bootlog $(LIBC) $(ROOT_FILES)
 	rm -rf $(B)/root
 	mkdir -p $(B)/root
 	cd $(B)/root && mkdir -p usr/bin usr/sbin usr/lib usr/share/man/man8 dev proc sys \
@@ -225,7 +230,7 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
 	cp $(B)/sinit/sinit $(B)/root/usr/sbin/init
 	cp $(B)/dash-build/src/dash $(B)/root/usr/bin/sh
 	cp $(B)/bootlog $(B)/root/usr/sbin/bootlog
-	cp $(B)/ppp-build/pppd/pppd $(B)/root/usr/sbin/pppd
+	cp $(B)/ppp-build/pppd/pppd $(B)/pppfresh $(B)/root/usr/sbin/
 	cp $(B)/ppp/pppd/pppd.8 $(B)/root/usr/share/man/man8/
 	mkdir -p $(B)/root/usr/share/doc/ppp
 	cp $(B)/ppp/LICENSE.BSD $(B)/ppp/LICENSE.GPL-2 $(B)/root/usr/share/doc/ppp/
@@ -334,7 +339,8 @@ $(B)/SKINKMAX.BIN: $(KO)/arch/riscv/boot/Image $(B)/skinkmax.dtb $(OS)/Makefile 
 
 clean:
 	rm -rf $(KO) $(OSO) $(B)/root $(B)/root.stamp $(B)/skinkmax.dtb $(B)/SKINKMAX.BIN \
-		$(B)/card.img $(RTB) $(RES) $(MB) $(MR) $(B)/bootlog $(B)/dash-build $(B)/ppp-build
+		$(B)/card.img $(RTB) $(RES) $(MB) $(MR) $(B)/bootlog $(B)/pppfresh \
+		$(B)/dash-build $(B)/ppp-build
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
 	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.built
 

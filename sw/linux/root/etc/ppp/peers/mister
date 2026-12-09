@@ -10,6 +10,11 @@
 /dev/ttyS0
 3000000
 
+# Before the link starts: a fresh pppd at the MiSTer's end, started 10
+# seconds before at least, so its dhcpcd leaves the link's address alone
+# (pppfresh.c says why)
+connect /usr/sbin/pppfresh
+
 # RTS/CTS, as the MiSTer's end has it; no carrier detect line
 crtscts
 local
