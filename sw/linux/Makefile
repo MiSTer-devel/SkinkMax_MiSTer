@@ -38,18 +38,19 @@
 #     edits its command lines with libedit, on it. iputils (ping, tracepath,
 #     arping) and iproute2 (ip, ss); OpenSSH, whose sshd rc.init starts.
 #     shadow's useradd and the other tools for accounts and groups; sudo,
-#     for the wheel group.
+#     for the wheel group. Vim (vi too) and nano; less; mandoc's man, with
+#     zlib, which it links.
 #   musl, from the checkout in $(MUSL) (~/musl by default), built out of its
 #     tree; its compiler runtime is LLVM's compiler-rt builtins (no libgcc),
 #     built from the release matching Debian 12's clang-19
 #
 # Downloads are pinned: the kernel by its SHA-256 from kernel.org's
-# sha256sums.asc, OpenSBI, sinit, sbase, ubase, dash and pppd by their
-# commits (dash's, its v0.5.13.6 release; pppd's, v2.5.5), ncurses,
-# libedit, iputils, iproute2, OpenSSH, shadow and sudo as below,
-# compiler-rt and LLVM's CMake modules by the SHA-256 of the release files
-# whose signatures (LLVM's release-keys.asc, Tobias Hieta's key) checked
-# good.
+# sha256sums.asc, OpenSBI, sinit, sbase, ubase, dash, pppd and Vim by
+# their commits (dash's, its v0.5.13.6 release; pppd's, v2.5.5; Vim's,
+# v9.2.1501), ncurses, libedit, iputils, iproute2, OpenSSH, shadow, sudo,
+# less, nano, zlib and mandoc as below, compiler-rt and LLVM's CMake
+# modules by the SHA-256 of the release files whose signatures (LLVM's
+# release-keys.asc, Tobias Hieta's key) checked good.
 # Everything builds with Clang and
 # LLVM's tools, version 15 or later (LLVM_SUFFIX picks one, -19 by default as
 # Debian 12 names them): riscv64-unknown-elf's linker can't link the kernel's
@@ -83,6 +84,8 @@ UBASE_URL    := https://git.suckless.org/ubase
 UBASE_COMMIT := e8249b49ca3e02032dece5e0cdac3d236667a6d9
 DASH_URL     := https://git.kernel.org/pub/scm/utils/dash/dash.git
 DASH_COMMIT  := 0a896bfccbefdd5e79ae8ef6061f7e17e20c03f4
+VIM_URL      := https://github.com/vim/vim.git
+VIM_COMMIT   := afe2b4606d68e508945879e82abc1864c3424cd7
 # ncurses, by the SHA-256 of the release whose signature (Thomas Dickey's
 # key, the same in GNU's keyring and on invisible-island.net) checked good;
 # libedit, which has none, by the SHA-256 of the release whose files are
@@ -116,6 +119,24 @@ SHADOW_SHA   := 639d03cd7821b4086deba50485a1b8041acbb0d1d3c33c20ebd4708e0eeb9bc7
 SUDO_VER     := 1.9.17p2
 SUDO_URL     := https://www.sudo.ws/dist/sudo-$(SUDO_VER).tar.gz
 SUDO_SHA     := 4a38a1ab3adb1199257edc2a7c4a2bd714665eb605b04368843b06dada2cfcfb
+# The editors and the manual's readers: less (Mark Nudelman's;
+# greenwoodsoftware.com, keyserver.ubuntu.com), its recommended release;
+# nano (Benno Schulenberg's; keyserver.ubuntu.com, keys.openpgp.org, GNU's
+# keyring); zlib (Mark Adler's; keyserver.ubuntu.com, keys.openpgp.org);
+# mandoc, which has no signature, by the SHA-256 in Debian's
+# mdocml_1.14.6-4.dsc, its SHA-512 Alpine's APKBUILD's too
+LESS_VER     := 710
+LESS_URL     := https://www.greenwoodsoftware.com/less/less-$(LESS_VER).tar.gz
+LESS_SHA     := d1008fb78dcae1323ddab664bcb352a61f022b1b131bd8018548e021d975ec7a
+NANO_VER     := 9.3
+NANO_URL     := https://www.nano-editor.org/dist/v9/nano-$(NANO_VER).tar.xz
+NANO_SHA     := a9affc52c9596ee0682bcdd4ceb3c0b235eb221d83d733dfd9b0dff45897cb0d
+ZLIB_VER     := 1.4
+ZLIB_URL     := https://zlib.net/zlib-$(ZLIB_VER).tar.gz
+ZLIB_SHA     := 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
+MANDOC_VER   := 1.14.6
+MANDOC_URL   := https://mandoc.bsd.lv/snapshots/mandoc-$(MANDOC_VER).tar.gz
+MANDOC_SHA   := 8bf0d570f01e70a6e124884088870cbed7537f36328d512909eb10cd53179d9c
 PPP_URL      := https://github.com/ppp-project/ppp.git
 PPP_COMMIT   := 4dc474cacfa045d1ee1b10c388d8c864e3ed3b30
 
@@ -179,6 +200,7 @@ $(eval $(call clone,sbase,$(SBASE_URL),$(SBASE_COMMIT)))
 $(eval $(call clone,ubase,$(UBASE_URL),$(UBASE_COMMIT)))
 $(eval $(call clone,dash,$(DASH_URL),$(DASH_COMMIT)))
 $(eval $(call clone,ppp,$(PPP_URL),$(PPP_COMMIT)))
+$(eval $(call clone,vim,$(VIM_URL),$(VIM_COMMIT)))
 
 # ncurses and libedit, released as tarballs
 $(B)/dl/ncurses-$(NCURSES_VER).tar.gz:
@@ -222,6 +244,20 @@ $(B)/dl/sudo-$(SUDO_VER).tar.gz:
 	curl -sSfL -o $@.part $(SUDO_URL)
 	echo "$(SUDO_SHA)  $@.part" | sha256sum -c --quiet
 	mv $@.part $@
+
+# less, nano, zlib and mandoc: $(1) the name, $(2) its variables' prefix,
+# $(3) the file's suffix
+define tarball
+$(B)/dl/$(1)-$$($(2)_VER).$(3):
+	@mkdir -p $$(@D)
+	curl -sSfL -o $$@.part $$($(2)_URL)
+	echo "$$($(2)_SHA)  $$@.part" | sha256sum -c --quiet
+	mv $$@.part $$@
+endef
+$(eval $(call tarball,less,LESS,tar.gz))
+$(eval $(call tarball,nano,NANO,tar.xz))
+$(eval $(call tarball,zlib,ZLIB,tar.gz))
+$(eval $(call tarball,mandoc,MANDOC,tar.gz))
 
 # compiler-rt, and the CMake modules it shares with the rest of LLVM
 $(B)/%-$(LLVM_VER).src.tar.xz:
@@ -448,6 +484,77 @@ $(B)/sudo-root/usr/bin/sudo: $(B)/dl/sudo-$(SUDO_VER).tar.gz $(LIBC)
 	$(MAKE) -C $(B)/sudo-build -j$(JOBS) >/dev/null
 	$(MAKE) -C $(B)/sudo-build install DESTDIR=$(B)/sudo-root INSTALL_OWNER= >/dev/null
 
+# zlib, which mandoc links (it reads gzipped manual pages), into the
+# sysroot, and build/zlib-root for the card
+$(MR)/usr/lib/libz.so: $(B)/dl/zlib-$(ZLIB_VER).tar.gz $(LIBC)
+	rm -rf $(B)/zlib-$(ZLIB_VER) $(B)/zlib-root
+	tar -C $(B) -xf $<
+	cd $(B)/zlib-$(ZLIB_VER) && CC="$(UCCL)" CFLAGS=-O2 AR=llvm-ar$(LLVM_SUFFIX) \
+		RANLIB=llvm-ranlib$(LLVM_SUFFIX) ./configure --prefix=/usr >/dev/null
+	$(MAKE) -C $(B)/zlib-$(ZLIB_VER) -j$(JOBS) >/dev/null
+	$(MAKE) -C $(B)/zlib-$(ZLIB_VER) install DESTDIR=$(B)/zlib-root >/dev/null
+	$(MAKE) -C $(B)/zlib-$(ZLIB_VER) install DESTDIR=$(MR) >/dev/null
+	touch $@
+
+# mandoc: man, apropos, whatis, makewhatis, soelim and mandoc, which format
+# manual pages themselves (no groff, which is C++); into
+# build/mandoc-root. Its configure runs its test programs, so mandoc.local
+# answers them all, from running them on Skink Max. Its install strips the
+# program (by LLVM's strip) before linking its other names to it.
+$(B)/mandoc-root/usr/bin/man: $(B)/dl/mandoc-$(MANDOC_VER).tar.gz mandoc.local $(MR)/usr/lib/libz.so
+	rm -rf $(B)/mandoc-$(MANDOC_VER) $(B)/mandoc-root
+	tar -C $(B) -xf $<
+	{ cat mandoc.local; echo 'CC="$(UCCL)"'; echo 'AR=llvm-ar$(LLVM_SUFFIX)'; \
+		echo 'INSTALL_PROGRAM="install -m 0555 -s --strip-program=llvm-strip$(LLVM_SUFFIX)"'; } \
+		> $(B)/mandoc-$(MANDOC_VER)/configure.local
+	cd $(B)/mandoc-$(MANDOC_VER) && ./configure >/dev/null 2>&1
+	$(MAKE) -C $(B)/mandoc-$(MANDOC_VER) -j$(JOBS) >/dev/null
+	$(MAKE) -C $(B)/mandoc-$(MANDOC_VER) install DESTDIR=$(B)/mandoc-root >/dev/null
+
+# less, the pager (man's too), with musl's POSIX regex; into build/less-root
+$(B)/less-root/usr/bin/less: $(B)/dl/less-$(LESS_VER).tar.gz $(MR)/usr/lib/libncursesw.so
+	rm -rf $(B)/less-$(LESS_VER) $(B)/less-build $(B)/less-root
+	tar -C $(B) -xf $<
+	mkdir -p $(B)/less-build
+	cd $(B)/less-build && $(B)/less-$(LESS_VER)/configure --host=riscv64-linux-musl \
+		--prefix=/usr --sysconfdir=/etc --with-regex=posix CC="$(UCCL)" CFLAGS=-O2 >/dev/null
+	$(MAKE) -C $(B)/less-build -j$(JOBS) >/dev/null
+	$(MAKE) -C $(B)/less-build install DESTDIR=$(B)/less-root >/dev/null
+
+# nano, on ncurses, found by pkg-config in the sysroot; no libmagic or NLS;
+# into build/nano-root
+$(B)/nano-root/usr/bin/nano: $(B)/dl/nano-$(NANO_VER).tar.xz $(MR)/usr/lib/libncursesw.so
+	rm -rf $(B)/nano-$(NANO_VER) $(B)/nano-build $(B)/nano-root
+	tar -C $(B) -xf $<
+	mkdir -p $(B)/nano-build
+	cd $(B)/nano-build && PKG_CONFIG_LIBDIR=$(MR)/usr/lib/pkgconfig PKG_CONFIG_SYSROOT_DIR=$(MR) \
+		$(B)/nano-$(NANO_VER)/configure --host=riscv64-linux-musl --prefix=/usr \
+		--sysconfdir=/etc --disable-nls --disable-libmagic --enable-utf8 \
+		CC="$(UCCL)" CFLAGS=-O2 >/dev/null
+	$(MAKE) -C $(B)/nano-build -j$(JOBS) >/dev/null
+	$(MAKE) -C $(B)/nano-build install DESTDIR=$(B)/nano-root >/dev/null
+
+# Vim, with huge features as Debian's vim has it, on ncurses; no GUI, X,
+# Wayland, NLS, sound, sodium or mouse daemon, and pkg-config kept to the
+# sysroot, so nothing of this machine's is found. Built in its tree, which
+# is cleaned first. Its configure can't run its test programs, so the answers it asks
+# for are given: musl's toupper, terminfo and getcwd are sound, its
+# tgetent returns 0 for an unknown terminal, stat ignores a trailing
+# slash's meaning no more than POSIX says, memmove handles overlaps.
+VIM_CONFIGURE := --host=riscv64-linux-musl --prefix=/usr --with-features=huge \
+	--with-tlib=ncursesw --disable-gui --without-x --without-wayland --disable-nls --disable-gpm \
+	--disable-sysmouse --disable-selinux --disable-smack --disable-canberra \
+	--disable-libsodium vim_cv_toupper_broken=no vim_cv_terminfo=yes vim_cv_tgetent=zero \
+	vim_cv_getcwd_broken=no vim_cv_stat_ignores_slash=no vim_cv_memmove_handles_overlap=yes
+$(B)/vim-root/usr/bin/vim: $(B)/vim/.cloned $(MR)/usr/lib/libncursesw.so
+	rm -rf $(B)/vim-root
+	git -C $(B)/vim clean -fdxq -e .cloned
+	git -C $(B)/vim checkout -q -- .
+	cd $(B)/vim/src && PKG_CONFIG_LIBDIR=$(MR)/usr/lib/pkgconfig PKG_CONFIG_SYSROOT_DIR=$(MR) \
+		./configure $(VIM_CONFIGURE) CC="$(UCCL)" CFLAGS=-O2 >/dev/null
+	$(MAKE) -C $(B)/vim/src -j$(JOBS) >/dev/null
+	$(MAKE) -C $(B)/vim/src install DESTDIR=$(B)/vim-root STRIP=llvm-strip$(LLVM_SUFFIX) >/dev/null
+
 # pppd's connect program for the link to the MiSTer (pppfresh.c)
 $(B)/pppfresh: pppfresh.c $(LIBC)
 	$(UCC) -O2 -Wall -Wextra $(ULDFLAGS) -s $< -o $@
@@ -464,7 +571,8 @@ ROOT_FILES := $(shell find root -type f)
 $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-build/src/dash \
     $(B)/ppp-build/pppd/pppd $(B)/pppfresh $(B)/iputils-root/usr/bin/ping \
     $(B)/iproute2-root/sbin/ip $(B)/openssh-root/usr/sbin/sshd $(B)/shadow-root/usr/sbin/useradd \
-    $(B)/sudo-root/usr/bin/sudo $(B)/bootlog $(LIBC) $(ROOT_FILES)
+    $(B)/sudo-root/usr/bin/sudo $(B)/vim-root/usr/bin/vim $(B)/nano-root/usr/bin/nano \
+    $(B)/less-root/usr/bin/less $(B)/mandoc-root/usr/bin/man $(B)/bootlog $(LIBC) $(ROOT_FILES)
 	rm -rf $(B)/root
 	mkdir -p $(B)/root
 	cd $(B)/root && mkdir -p usr/bin usr/sbin usr/lib usr/share/man/man8 dev proc sys \
@@ -516,6 +624,25 @@ $(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-
 	llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/sudo $(B)/root/usr/sbin/visudo
 	chmod 4755 $(B)/root/usr/bin/sudo
 	chmod 440 $(B)/root/etc/sudoers
+	@# Vim, and vi its other name, as Debian's alternatives make it; nano,
+	@# less and mandoc; zlib's library, which mandoc uses
+	cp -R $(B)/vim-root/usr/bin/. $(B)/root/usr/bin/
+	cp -R $(B)/vim-root/usr/share/vim $(B)/root/usr/share/
+	cp $(B)/vim-root/usr/share/man/man1/*.1 $(B)/root/usr/share/man/man1/
+	ln -sf vim $(B)/root/usr/bin/vi
+	cp -R $(B)/nano-root/usr/bin/. $(B)/root/usr/bin/
+	cp -R $(B)/nano-root/usr/share/nano $(B)/nano-root/usr/share/man $(B)/root/usr/share/
+	@# nano's sample.nanorc as /etc/nanorc, as Debian has it, with its line
+	@# loading the syntax colouring for every kind of file turned on
+	sed 's|^# include /usr/share/nano/\*\.nanorc$$|include /usr/share/nano/*.nanorc|' \
+		$(B)/nano-build/doc/sample.nanorc > $(B)/root/etc/nanorc
+	grep -qx 'include /usr/share/nano/\*\.nanorc' $(B)/root/etc/nanorc
+	cp -R $(B)/less-root/usr/bin $(B)/less-root/usr/libexec $(B)/less-root/usr/share $(B)/root/usr/
+	cp -a $(B)/mandoc-root/usr/. $(B)/root/usr/
+	cp -P $(B)/zlib-root/usr/lib/libz.so.* $(B)/root/usr/lib/
+	llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/nano $(B)/root/usr/bin/less $(B)/root/usr/libexec/lessecho \
+		$(B)/root/usr/bin/xxd
+	llvm-strip$(LLVM_SUFFIX) --strip-unneeded $(B)/root/usr/lib/libz.so.$(ZLIB_VER)
 	cp $(LIBC) $(B)/root/usr/lib/
 	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(B)/root/usr/lib/
 	@# ubase's su and passwd, set-user-ID root, as every system has them:
@@ -630,7 +757,10 @@ clean:
 		$(B)/iproute2-$(IPROUTE2_VER) $(B)/iproute2-root \
 		$(B)/openssh-$(OPENSSH_VER) $(B)/openssh-build $(B)/openssh-root $(B)/dash-build $(B)/ppp-build \
 		$(B)/shadow-$(SHADOW_VER) $(B)/shadow-build $(B)/shadow-root \
-		$(B)/sudo-$(SUDO_VER) $(B)/sudo-build $(B)/sudo-root \
+		$(B)/sudo-$(SUDO_VER) $(B)/sudo-build $(B)/sudo-root $(B)/vim-root \
+		$(B)/nano-$(NANO_VER) $(B)/nano-build $(B)/nano-root \
+		$(B)/less-$(LESS_VER) $(B)/less-build $(B)/less-root \
+		$(B)/zlib-$(ZLIB_VER) $(B)/zlib-root $(B)/mandoc-$(MANDOC_VER) $(B)/mandoc-root \
 		$(B)/ncurses-$(NCURSES_VER) $(B)/ncurses-build $(B)/ncurses-root \
 		$(B)/libedit-$(LIBEDIT_VER) $(B)/libedit-build $(B)/libedit-root
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
