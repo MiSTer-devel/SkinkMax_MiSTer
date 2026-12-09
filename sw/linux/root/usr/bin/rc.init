@@ -51,11 +51,13 @@ bootlog
 # background, and tries again until it's connected.
 pppd call mister
 
-# The SSH server, Dropbear: its host keys made as the first connection
-# comes (-R), in /etc/dropbear; what it says to /var/log/dropbear.log (-E),
-# with no syslog daemon here. It takes no empty passwords: set root's with
-# passwd first.
-dropbear -R -E 2>>/var/log/dropbear.log
+# The SSH server, OpenSSH's sshd, as its stock sshd_config has it: each
+# user's keys in ~/.ssh/authorized_keys, root's login by key only. Its
+# host keys, those missing, made first, into /etc/ssh; what it says to
+# /var/log/sshd.log (-E), with no syslog daemon here. Started by its full
+# path, which it runs itself again by for each connection.
+ssh-keygen -A >/dev/null
+/usr/sbin/sshd -E /var/log/sshd.log
 
 # A login prompt on the console, run again each time the session ends
 # (ubase's respawn). getty makes /dev/tty1 the controlling terminal of a
