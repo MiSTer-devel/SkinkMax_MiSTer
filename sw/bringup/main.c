@@ -30,21 +30,6 @@ int coremark_main(void);
 #define CHASES     (1u << 20)
 #endif
 
-// GCC may call these itself
-void *memset(void *d, int c, size_t n)
-{
-	uint8_t *p = d;
-	while (n--) *p++ = (uint8_t)c;
-	return d;
-}
-void *memcpy(void *d, const void *s, size_t n)
-{
-	uint8_t *p = d;
-	const uint8_t *q = s;
-	while (n--) *p++ = *q++;
-	return d;
-}
-
 static uint64_t rng = 88172645463325252ull;
 static uint32_t rand32(void)
 {

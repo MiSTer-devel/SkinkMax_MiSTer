@@ -15,6 +15,7 @@ OBJCOPY := $(CROSS)objcopy
 COREMARK_URL    := https://github.com/eembc/coremark.git
 COREMARK_COMMIT := 1f483d5b8316753a742cbf5590caf5bd0a4e4777
 CM := build/coremark
+LIB := ../lib
 
 ARCH   := -march=rv64imafdc_zicsr_zifencei -mabi=lp64d -mcmodel=medany
 # CoreMark's flags are NaxSoftware's (VexiiRiscv's), so results compare with
@@ -23,7 +24,7 @@ CMFLAGS := -O2 -fno-common -funroll-loops -finline-functions -funroll-all-loops 
 	-falign-functions=8 -falign-jumps=8 -falign-loops=8 -finline-limit=1000 \
 	-mtune=sifive-7-series -ffast-math -fno-tree-loop-distribute-patterns \
 	--param fsm-scale-path-stmts=3
-CFLAGS := $(ARCH) $(CMFLAGS) -ffreestanding -fno-builtin -Wall
+CFLAGS := $(ARCH) $(CMFLAGS) -ffreestanding -fno-builtin -Wall -I $(LIB)
 ifdef SIM
 B := build-sim
 ITER := 10
@@ -53,7 +54,7 @@ $(addprefix $(CM)/,$(CM_SRCS)) $(CM)/barebones/ee_printf.c $(CM)/barebones/cvt.c
 $(B)/ee_printf.c: $(CM)/barebones/ee_printf.c
 	sed 's|^#error "You must implement the method uart_send_char.*|    skinkmax_log_putc(c);|' \
 		$(CM)/barebones/ee_printf.c > $@
-	sed -i '1i #include "../skinkmax.h"' $@
+	sed -i '1i #include "skinkmax.h"' $@
 	grep -q skinkmax_log_putc $@
 
 $(B)/cm_%.o: $(CM)/%.c $(CM)/coremark.h coremark/core_portme.h
@@ -69,19 +70,23 @@ $(B)/cm_cvt.o: $(CM)/barebones/cvt.c coremark/include/math.h
 $(B)/cm_modf.o: coremark/modf.c coremark/include/math.h
 	$(CC) $(CFLAGS) -I coremark/include -c $< -o $@
 
-$(B)/cm_portme.o: coremark/core_portme.c coremark/core_portme.h skinkmax.h $(CM)/coremark.h
+$(B)/cm_portme.o: coremark/core_portme.c coremark/core_portme.h $(LIB)/skinkmax.h $(CM)/coremark.h
 	$(CC) $(CFLAGS) $(CMDEFS) -c $< -o $@
 
-$(B)/main.o: main.c skinkmax.h
+$(B)/main.o: main.c $(LIB)/skinkmax.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(SIMDEF) -c $< -o $@
 
-$(B)/start.o: start.S
+$(B)/libc.o: $(LIB)/libc.c
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(B)/start.o: $(LIB)/start.S
 	@mkdir -p $(B)
 	$(CC) $(ARCH) -c $< -o $@
 
-$(B)/bringup.elf: $(B)/start.o $(B)/main.o $(CM_OBJS) link.ld
-	$(CC) $(ARCH) -nostdlib -T link.ld $(B)/start.o $(B)/main.o $(CM_OBJS) -lgcc -o $@
+$(B)/bringup.elf: $(B)/start.o $(B)/main.o $(B)/libc.o $(CM_OBJS) $(LIB)/link.ld
+	$(CC) $(ARCH) -nostdlib -T $(LIB)/link.ld $(B)/start.o $(B)/main.o $(B)/libc.o $(CM_OBJS) -lgcc -o $@
 
 $(B)/boot1.rom: $(B)/bringup.elf
 	$(OBJCOPY) -O binary $< $@

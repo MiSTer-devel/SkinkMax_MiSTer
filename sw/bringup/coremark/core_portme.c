@@ -2,7 +2,7 @@
 // Built from EEMBC's barebones port.
 #include "coremark.h"
 #include "core_portme.h"
-#include "../skinkmax.h"
+#include "skinkmax.h"
 
 #if VALIDATION_RUN
 volatile ee_s32 seed1_volatile = 0x3415;
