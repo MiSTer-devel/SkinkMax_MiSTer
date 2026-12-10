@@ -22,7 +22,10 @@
 		cpu0: cpu@0 {
 			device_type = "cpu";
 			reg = <0>;
-			compatible = "riscv";
+			// The core first ("spinalhdl" is in the kernel's
+			// vendor-prefixes.yaml): /proc/cpuinfo shows it as uarch.
+			// The kernel takes a CPU only if "riscv" is in the list.
+			compatible = "spinalhdl,vexiiriscv", "riscv";
 			status = "okay";
 			riscv,isa-base = "rv64i";
 			riscv,isa-extensions = "i", "m", "a", "f", "d", "c",
