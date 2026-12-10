@@ -17,6 +17,14 @@ mount /proc
 mkdir -p /dev/pts
 mount -a
 
+# The kernel makes every device root's alone (0600, no udev). The
+# framebuffer goes to group video and the sound devices, ALSA's and the
+# OPL3's, to group audio, so their members can use them.
+chgrp video /dev/fb0
+chmod 660 /dev/fb0
+chgrp audio /dev/snd/* /dev/opl3
+chmod 660 /dev/snd/* /dev/opl3
+
 # The system's name, from /etc/hostname: its first line that isn't a
 # comment (hostname(5)).
 if [ -r /etc/hostname ]; then

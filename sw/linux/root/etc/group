@@ -1,3 +1,5 @@
 root:x:0:
 sshd:x:74:
 wheel:x:10:
+video:x:44:
+audio:x:29:
