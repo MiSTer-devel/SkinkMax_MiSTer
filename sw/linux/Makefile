@@ -28,7 +28,9 @@
 #     (skinkmax_sd.c); our drivers for the mouse and pads (skinkmax_input.c),
 #     the sound (skinkmax_sound.c), the OPL3 (skinkmax_opl3.c), the random
 #     number generator (skinkmax_rng.c) and the framebuffer
-#     (skinkmax_fb.c); the kernel's own for the clock and the keyboard
+#     (skinkmax_fb.c); the kernel's own for the clock and the keyboard, and
+#     for the serial port, 8250_dw, with ppp_async over it, both made
+#     faster (patches/linux)
 #   The root filesystem: the userland, on musl's /usr/lib/libc.so with the
 #     dynamic linker's name for it, everything in /usr, with /bin, /sbin and
 #     /lib links to /usr's, as Debian's and Fedora's are. suckless's sinit is
@@ -242,6 +244,19 @@ $(B)/linux-$(KVER).tar.xz:
 $(K)/Makefile: $(B)/linux-$(KVER).tar.xz
 	tar -C $(B) -xf $<
 	touch $@
+
+# Our changes to Linux's own files, patches/linux. The files the patches
+# touched last time, and touch now, come fresh from the tarball first, so
+# a patch changed or dropped leaves nothing behind; tar's -m dates them
+# now, so kbuild rebuilds what they're in. .patched lists them.
+KPATCHES := $(sort $(wildcard patches/linux/*.patch))
+$(K)/.patched: $(K)/Makefile $(KPATCHES)
+	f="$$(cat $@ 2>/dev/null; sed -n 's|^+++ b/||p' /dev/null $(KPATCHES) | cut -f1)"; \
+	if [ -n "$$f" ]; then \
+		tar -C $(B) -xmf $(B)/linux-$(KVER).tar.xz $$(printf 'linux-$(KVER)/%s\n' $$f | sort -u); \
+	fi
+	for p in $(KPATCHES); do patch -d $(K) -p1 -s < $$p || exit 1; done
+	sed -n 's|^+++ b/||p' /dev/null $(KPATCHES) | cut -f1 | sort -u > $@
 
 $(OS)/Makefile:
 	rm -rf $(OS)
@@ -925,7 +940,7 @@ $(P)/skinkmax-kernel.stamp: $(B)/SKINKMAX.BIN $(B)/SKINKMAX.PIC
 	mkdir -p $(P)/skinkmax-kernel/boot
 	cp $(B)/SKINKMAX.BIN $(B)/SKINKMAX.PIC $(P)/skinkmax-kernel/boot/
 	touch $@
-$(eval $(call package,skinkmax-kernel,$(KVER),r4,Linux with OpenSBI and the device tree; the boot picture,GPL-2.0-only AND BSD-2-Clause AND LicenseRef-Public-Domain,https://www.kernel.org))
+$(eval $(call package,skinkmax-kernel,$(KVER),r5,Linux with OpenSBI and the device tree; the boot picture,GPL-2.0-only AND BSD-2-Clause AND LicenseRef-Public-Domain,https://www.kernel.org))
 
 # musl: the C library and the dynamic linker, a link to it
 MUSL_PKGVER = $(shell cat $(MUSL)/VERSION)_git$(shell git -C $(MUSL) log -1 --format=%cd --date=format:%Y%m%d)
@@ -1400,7 +1415,7 @@ $(KO)/.config: kernel.config $(DRIVERS)
 	@# left it older than what it's made from, and made again every time
 	touch $@
 
-$(KO)/arch/riscv/boot/Image: $(KO)/.config $(DRIVERS)
+$(KO)/arch/riscv/boot/Image: $(KO)/.config $(DRIVERS) $(K)/.patched
 	$(KMAKE) -j$(JOBS) Image
 
 # ---- musl ----

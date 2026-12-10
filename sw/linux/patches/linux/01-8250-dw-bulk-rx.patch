@@ -1,0 +1,135 @@
+8250_dw: with RFL, take the receive FIFO's characters in bulk.
+
+serial8250_rx_chars reads LSR, then RBR, then inserts, a character at a
+time, through two indirect calls: about 300 cycles a character on Skink
+Max's 70 MHz CPU, 4.3 us, more than a character's time at 3.125 Mbaud
+(3.2 us). Once it starts it never finds the FIFO empty, and stops only at
+its 256: hard interrupts took 76% of the CPU receiving over PPP.
+
+A DesignWare UART with the FIFO status registers (CPR bit 10) has RFL,
+the receive FIFO's level. With LSR showing no error anywhere in the FIFO
+(FIFOE) nor at its top, that many characters are read straight into the
+flip buffer, one register read each: 0.4 us a character. Errors and
+breaks still go through serial8250_rx_chars. Only the 16550-compatible
+ports' handler (no busy detect) is replaced; the others are as they were.
+
+Measured, 4 MiB over PPP at 3.125 Mbaud: plain TCP received at 286 KB/s
+(233 before) with the CPU 45% busy (99%); SSH at 269 KB/s (159), 66% busy
+(100%). Hard interrupts 17% of the CPU (76%).
+
+--- a/drivers/tty/serial/8250/8250_dw.c
++++ b/drivers/tty/serial/8250/8250_dw.c
+@@ -25,6 +25,7 @@
+ #include <linux/property.h>
+ #include <linux/reset.h>
+ #include <linux/slab.h>
++#include <linux/tty_flip.h>
+ #include <linux/workqueue.h>
+ 
+ #include <asm/byteorder.h>
+@@ -36,7 +37,9 @@
+ 
+ /* Offsets for the DesignWare specific registers */
+ #define DW_UART_USR	0x1f /* UART Status Register */
++#define DW_UART_RFL	0x84 /* Receive FIFO Level */
+ #define DW_UART_DMASA	0xa8 /* DMA Software Ack */
++#define DW_UART_CPR	0xf4 /* Component Parameter Register */
+ 
+ #define OCTEON_UART_USR	0x27 /* UART Status Register */
+ 
+@@ -48,6 +51,8 @@
+ 
+ #define DW_UART_MCR_SIRE		BIT(6)
+ 
++#define DW_UART_CPR_FIFO_STAT		BIT(10)
++
+ #define DW_UART_USR_BUSY		BIT(0)
+ 
+ /* Renesas specific register fields */
+@@ -418,6 +423,71 @@
+ 	serial_port_out(p, UART_IER, up->ier);
+ }
+ 
++/*
++ * With the receive FIFO's level known (RFL) and no error in it (LSR's
++ * FIFOE), its characters are taken in bulk: one register read each,
++ * straight into the flip buffer. serial8250_rx_chars reads LSR before each
++ * and costs several times as much a character, more than a character's
++ * time at a few Mbaud on a slow CPU, so it never catches up. Errors and
++ * breaks still go a character at a time. Returns the last LSR read, for
++ * its THRE.
++ */
++static u16 dw8250_rx_bulk(struct uart_port *p)
++{
++	struct uart_8250_port *up = up_to_u8250p(p);
++	struct tty_port *tport = &p->state->port;
++	unsigned int n, i, total = 0;
++	unsigned char *buf;
++	u16 lsr;
++
++	for (;;) {
++		lsr = serial_lsr_in(up);
++		if (!(lsr & (UART_LSR_DR | UART_LSR_BI)) ||
++		    !(up->ier & (UART_IER_RLSI | UART_IER_RDI)) ||
++		    total >= 4 * p->fifosize)
++			break;
++		if (lsr & (UART_LSR_FIFOE | UART_LSR_BRK_ERROR_BITS) ||
++		    p->sysrq) {
++			lsr = serial8250_rx_chars(up, lsr);
++			break;
++		}
++		n = dw8250_readl_ext(p, DW_UART_RFL);
++		n = tty_prepare_flip_string(tport, &buf, n);
++		if (!n)
++			break;
++		for (i = 0; i < n; i++)
++			buf[i] = dw8250_readl_ext(p, UART_RX);
++		p->icount.rx += n;
++		total += n;
++	}
++	if (total)
++		tty_flip_buffer_push(tport);
++	return lsr;
++}
++
++/* The handler of a 16550-compatible port with RFL: no busy detect */
++static int dw8250_handle_irq_rfl(struct uart_port *p)
++{
++	struct uart_8250_port *up = up_to_u8250p(p);
++	unsigned int iir = serial_port_in(p, UART_IIR);
++	u16 lsr;
++
++	if (iir & UART_IIR_NO_INT)
++		return 0;
++
++	guard(uart_port_lock_check_sysrq_irqsave)(p);
++	if (up->dma) {
++		serial8250_handle_irq_locked(p, iir);
++		return 1;
++	}
++	lsr = dw8250_rx_bulk(p);
++	serial8250_modem_status(up);
++	if ((lsr & UART_LSR_THRE) && (up->ier & UART_IER_THRI))
++		serial8250_tx_chars(up);
++
++	return 1;
++}
++
+ static int dw8250_handle_irq(struct uart_port *p)
+ {
+ 	struct uart_8250_port *up = up_to_u8250p(p);
+@@ -825,8 +895,13 @@
+ 
+ 	dw8250_setup_dma_filter(p, data);
+ 
+-	if (!data->skip_autocfg)
++	if (!data->skip_autocfg) {
+ 		dw8250_setup_port(p);
++		/* with the FIFO status registers, receive in bulk */
++		if (!p->handle_irq && p->fifosize &&
++		    (dw8250_readl_ext(p, DW_UART_CPR) & DW_UART_CPR_FIFO_STAT))
++			p->handle_irq = dw8250_handle_irq_rfl;
++	}
+ 
+ 	/* If we have a valid fifosize, try hooking up DMA */
+ 	if (p->fifosize) {
