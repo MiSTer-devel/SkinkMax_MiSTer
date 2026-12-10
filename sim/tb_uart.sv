@@ -15,6 +15,9 @@
 //   - the interrupts: received data at the trigger, the character timeout
 //     (not before 4 characters, by 5), the transmitter empty, line status;
 //   - parity and framing errors, a break, an overrun;
+//   - LSR bit 7 (RFE, TL16C550C's LSR7): an error anywhere in the FIFO,
+//     ended by an LSR read when the top character's is the last; 0 with
+//     the FIFOs off;
 //   - auto flow control both ways, and loopback.
 // sim/uart.sh builds and runs it.
 
@@ -338,11 +341,12 @@ initial begin
 	check($sformatf("parity error: IIR %02x, line status (0xC6)", x), x == 32'hC6);
 	rd(LSR, x);
 	rd(RBR, y);
-	check($sformatf("parity error: LSR %02x has PE with its character %02x", x, y),
-	      x[2] && !x[3] && y == 8'h41);
+	check($sformatf("parity error: LSR %02x has PE and RFE with its character %02x", x, y),
+	      x[2] && !x[3] && x[7] && y == 8'h41);
 	rd(LSR, x);
 	rd(RBR, y);
-	check($sformatf("the next character's fine: LSR %02x, %02x", x, y), x[4:1] == 0 && y == 8'h42);
+	check($sformatf("the next character's fine: LSR %02x, %02x, RFE ended", x, y),
+	      x[4:1] == 0 && !x[7] && y == 8'h42);
 	wr(IER, 0);
 
 	setup(7, 8'h03, 8'h87, 8'h0B);
@@ -361,6 +365,75 @@ initial begin
 	rd(LSR, x);
 	rd(RBR, y);
 	check($sformatf("break: one character (%0d), 0, LSR %02x has BI", z, x), z == 1 && y == 0 && x[4]);
+
+	// RFE: errors deeper in the FIFO than the top
+	setup(7, 8'h1B, 8'h87, 8'h0B);   // 8E1
+	f_par = 2;
+	send(8'h11);
+	send(8'h22);
+	f_par = 1;
+	send(8'h33);                     // a parity error
+	f_par = 2;
+	send(8'h44);
+	f_par = 1;
+	send(8'h55);                     // and another
+	f_par = 2;
+	send(8'h66);
+	idle_bits(2);
+	rd(LSR, x);
+	check($sformatf("errors deeper in: LSR %02x has RFE, not PE", x), x[7] && !x[2] && x[0]);
+	rd(LSR, x);
+	check($sformatf("an LSR read with them deeper leaves RFE: LSR %02x", x), x[7] && !x[2]);
+	rd(RBR, y);
+	rd(RBR, z);
+	check($sformatf("the good characters first: %02x %02x", y, z), y == 8'h11 && z == 8'h22);
+	rd(LSR, x);
+	check($sformatf("the first error at the top: LSR %02x has PE and RFE", x), x[7] && x[2]);
+	rd(LSR, x);
+	check($sformatf("another error behind it: RFE stays, LSR %02x", x), x[7] && x[2]);
+	rd(RBR, y);
+	rd(RBR, z);
+	check($sformatf("then %02x %02x", y, z), y == 8'h33 && z == 8'h44);
+	rd(LSR, x);
+	check($sformatf("the last error at the top: LSR %02x has PE and RFE", x), x[7] && x[2]);
+	rd(LSR, x);
+	check($sformatf("that read ended RFE; PE stays with the character: LSR %02x", x), !x[7] && x[2]);
+	rd(RBR, y);
+	rd(LSR, x);
+	rd(RBR, z);
+	check($sformatf("then %02x %02x, LSR %02x clear", y, z, x),
+	      y == 8'h55 && z == 8'h66 && x[7:1] == 7'h30);
+
+	// The error taken off with no LSR read: RFE stays until one
+	f_par = 1;
+	send(8'h77);
+	f_par = 2;
+	idle_bits(2);
+	rd(RBR, y);
+	rd(LSR, x);
+	check($sformatf("error read off unseen: LSR %02x keeps RFE till read", x), x[7] && !x[0]);
+	rd(LSR, x);
+	check($sformatf("and that read ended it: LSR %02x", x), !x[7]);
+
+	// Emptying the FIFO ends it
+	f_par = 1;
+	send(8'h88);
+	f_par = 2;
+	idle_bits(2);
+	wr(FCR, 32'h87);
+	rd(LSR, x);
+	check($sformatf("FIFO emptied: LSR %02x, no RFE", x), !x[7] && !x[0]);
+
+	// FIFOs off, the 16450's mode: always 0
+	setup(7, 8'h1B, 8'h00, 8'h0B);
+	f_par = 1;
+	send(8'h99);
+	f_par = 2;
+	idle_bits(2);
+	rd(LSR, x);
+	rd(RBR, y);
+	check($sformatf("FIFOs off: LSR %02x has PE, no RFE", x), x[2] && !x[7] && y == 8'h99);
+	f_par = 0;
 
 	// Overrun: 1025 characters into the 1024
 	setup(1, 8'h03, 8'h87, 8'h0B);

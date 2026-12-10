@@ -16,7 +16,8 @@
 //   - loopback through the bit timing, as the 16550's: the transmitter's
 //     line goes into the receiver, and the pins idle;
 //   - per character errors (parity, framing, break) kept in the FIFO with
-//     it, so LSR shows those of the character at the top, as the 16550's.
+//     it, so LSR shows those of the character at the top, as the 16550's,
+//     and LSR bit 7 (RFE) one anywhere in the FIFO.
 //
 // The registers (offset: read / write), reg-shift 2:
 //
@@ -35,8 +36,6 @@
 //
 // Not here: the busy-detect interrupt (LCR is always writable), DesignWare's
 // programmable THRE mode, IrDA, RS-485, DMA. The divisor's 0 acts as 1.
-// LSR bit 7 (an error somewhere in the FIFO) reads 0; Linux uses the
-// per character bits.
 //
 // The pins are the HPS's, active low: CTS and DSR in, RTS and DTR out. In
 // the registers they're active high, as the 16550's.
@@ -199,6 +198,13 @@ reg    [3:0] rx_bits;
 reg          rx_par_en, rx_even, rx_stick;
 reg [TW-1:0] rx_idle;       // since a character came in or went out
 reg          lsr_oe;
+// LSR bit 7, RFE (DesignWare's name; TL16C550C's data sheet, LSR7): set
+// when a character with an error goes into the FIFO; an LSR read ends it
+// if no error's left in the FIFO but the top character's, which that read
+// shows. rx_err_n counts the characters with errors in the FIFO.
+reg          lsr_rfe;
+reg [AW:0]   rx_err_n;
+reg          popped;        // last clock's read took the top character
 reg    [3:0] msr_delta;
 reg          cts_was, dsr_was, ri_was, dcd_was;
 reg          thre_pending;
@@ -233,12 +239,12 @@ wire tx_clear = fcr_wr && (wdata[2] || wdata[0] != fcr[0]);
 
 wire [7:0] msr = {dcd, ri, dsr, cts, msr_delta};
 wire       temt = !tx_busy && tx_n == 0;
-wire [7:0] lsr_now = {1'b0, temt, tx_n == 0, 3'b000, lsr_oe, rx_n != 0};
+wire [7:0] lsr_now = {fifo_en && lsr_rfe, temt, tx_n == 0, 3'b000, lsr_oe, rx_n != 0};
 
 // A read's answer, the cycle after: RBR and LSR's error bits come from rx_q
 // then, the character at the top as the read found it
 reg [63:0] rq;
-reg        rq_rbr, rq_lsr;
+reg        rq_rbr, rq_lsr, rq_lsr_any;
 assign rdata = {rq[63:32] | (rq_lsr ? {27'd0, rx_q[10:8], 2'b00} : 32'd0),
                 rq_rbr ? {24'd0, rx_q[7:0]} : rq[31:0]};
 
@@ -269,8 +275,16 @@ always @(posedge clk) begin
 	rx_q    <= rx_mem[rx_rd];
 
 	// ---- Reads ----
+	// The clock after a read, rx_q is the character it found at the top:
+	// one taken off counts no more; an LSR read ends RFE if the only
+	// error left was there
+	if (popped && rx_q[10:8] != 0) rx_err_n <= rx_err_n - 1'd1;
+	if (rq_lsr_any && rx_err_n == (rq_lsr && rx_q[10:8] != 0 ? 1 : 0)) lsr_rfe <= 0;
+	popped <= pop;
+
 	rq_rbr <= 0;
 	rq_lsr <= 0;
+	rq_lsr_any <= 0;
 	if (rd) begin
 		r_lo = 0;
 		r_hi = 0;
@@ -288,6 +302,7 @@ always @(posedge clk) begin
 				r_lo = {24'd0, mcr};
 				r_hi = {24'd0, lsr_now};
 				rq_lsr <= rx_n != 0;
+				rq_lsr_any <= hi;
 			end
 			8'h18: begin
 				r_lo = {24'd0, msr};
@@ -432,6 +447,10 @@ always @(posedge clk) begin
 			rx_mem[rx_wr] <= rx_word;
 			rx_wr <= rx_wr + 1'd1;
 			rx_idle <= 0;
+			if (rx_word[10:8] != 0) begin
+				rx_err_n <= rx_err_n + 1'd1 - (popped && rx_q[10:8] != 0 ? 1'd1 : 1'd0);
+				lsr_rfe  <= 1;
+			end
 		end else begin
 			rx_push = 0;
 			lsr_oe <= 1;
@@ -453,6 +472,8 @@ always @(posedge clk) begin
 		rx_wr <= 0;
 		rx_rd <= 0;
 		rx_n  <= 0;
+		rx_err_n <= 0;
+		lsr_rfe  <= 0;
 	end
 	tx_q_ok <= tx_n != 0 && !tx_take && !tx_clear;
 	rx_q_ok <= rx_n != 0 && !pop && !rx_clear;
@@ -493,10 +514,14 @@ always @(posedge clk) begin
 		rx_q_ok <= 0;
 		rx_idle <= 0;
 		lsr_oe  <= 0;
+		lsr_rfe <= 0;
+		rx_err_n <= 0;
+		popped  <= 0;
 		msr_delta <= 0;
 		thre_pending <= 0;
 		rq_rbr <= 0;
 		rq_lsr <= 0;
+		rq_lsr_any <= 0;
 	end
 end
 
