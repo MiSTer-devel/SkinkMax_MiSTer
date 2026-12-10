@@ -1252,7 +1252,7 @@ $(P)/skinkmax.stamp:
 	rm -rf $(P)/skinkmax
 	mkdir -p $(P)/skinkmax
 	touch $@
-$(eval $(call package,skinkmax,1,r2,Skink Max's system,GPL-2.0-only,,$(SYSTEM)))
+$(eval $(call package,skinkmax,1,r4,Skink Max's system,GPL-2.0-only,,$(SYSTEM)))
 
 # ---- Packages besides ----
 
