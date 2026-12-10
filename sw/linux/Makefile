@@ -459,7 +459,9 @@ $(B)/ppp-build/pppd/pppd: $(B)/ppp/.cloned $(LIBC)
 	$(MAKE) -C $(B)/ppp-build/pppd -j$(JOBS) >/dev/null
 
 # Meson's description of the board's compiler, for iputils and apk-tools;
-# pkg-config kept to the sysroot
+# pkg-config kept to the sysroot. Replaced only when it changes, so that
+# an edit elsewhere in this Makefile doesn't rebuild both packages under
+# the versions they already have
 $(B)/meson-cross.ini: Makefile
 	@mkdir -p $(B)
 	printf '%s\n' "[binaries]" \
@@ -470,7 +472,8 @@ $(B)/meson-cross.ini: Makefile
 		"[built-in options]" "c_args = ['-O2']" \
 		"c_link_args = ['-rtlib=compiler-rt', '-unwindlib=none', '-fuse-ld=lld$(LLVM_SUFFIX)']" "" \
 		"[host_machine]" "system = 'linux'" "cpu_family = 'riscv64'" "cpu = 'riscv64'" \
-		"endian = 'little'" > $@
+		"endian = 'little'" > $@.new
+	if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
 
 # iputils: ping, tracepath and arping (clockdiff left out), with no libcap
 # (root runs them), libidn2 or gettext; into build/iputils-root
