@@ -998,6 +998,9 @@ $(KO)/.config: kernel.config $(DRIVERS)
 	@grep '^CONFIG_' $(B)/kernel.fragment | while read -r l; do \
 		grep -qxF "$$l" $@ || { echo "kernel config: $$l didn't stick" >&2; rm -f $@; exit 1; }; \
 	done
+	@# allnoconfig leaves .config alone when nothing in it changed, which
+	@# left it older than what it's made from, and made again every time
+	touch $@
 
 $(KO)/arch/riscv/boot/Image: $(KO)/.config $(DRIVERS)
 	$(KMAKE) -j$(JOBS) Image
@@ -1020,6 +1023,9 @@ $(MB)/config.mak: $(MUSL)/configure
 $(MR)/usr/include/stdio.h: $(MB)/config.mak $(KO)/.config
 	$(MAKE) -C $(MB) install-headers DESTDIR=$(MR) >/dev/null
 	$(KMAKE) headers_install INSTALL_HDR_PATH=$(MR)/usr >/dev/null
+	@# musl's install copies only headers newer than the sysroot's, which
+	@# can leave stdio.h older than .config, and this made again every time
+	touch $@
 
 # Clang finds the builtins, crtbegin and crtend in its resource directory,
 # whose headers stay its own
