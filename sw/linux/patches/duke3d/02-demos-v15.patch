@@ -1,0 +1,100 @@
+diff --git a/src/game.c b/src/game.c
+index 0a99efd..b414187 100644
+--- a/src/game.c
++++ b/src/game.c
+@@ -8146,6 +8146,14 @@ if (VOLUMEONE) {
+     return 0;
+ }
+ 
++#ifdef SKINKMAX
++// Skink Max: the demos made by the original game, version 1.5's, as the
++// Atomic edition's own (DEMO1-3.DMO in its GRP) are: their header is
++// shorter than this port's, and each tic's input is 10 bytes, packed
++// (avel, horz, fvel, svel, bits), where this port's input is padded to 12
++static char demo_v15;
++#endif
++
+ char opendemoread(char which_demo) // 0 = mine
+ {
+     char d[13];
+@@ -8170,7 +8178,12 @@ char opendemoread(char which_demo) // 0 = mine
+ 
+      if (kread(recfilep,&ud.reccnt,sizeof(int)) != sizeof(int)) goto corrupt;
+      if (kread(recfilep,&ver,sizeof(char)) != sizeof(char)) goto corrupt;
++#ifdef SKINKMAX
++     demo_v15 = (PLUTOPAK && ver == BYTEVERSION_15);
++     if( (ver != BYTEVERSION) && !demo_v15 )
++#else
+      if( (ver != BYTEVERSION) ) // || (ud.reccnt < 512) )
++#endif
+      {
+         if      (ver == BYTEVERSION_JF)   buildprintf("Demo %s is for Regular edition.\n", d);
+         else if (ver == BYTEVERSION_JF+1) buildprintf("Demo %s is for Atomic edition.\n", d);
+@@ -8194,6 +8207,28 @@ char opendemoread(char which_demo) // 0 = mine
+      if (kread(recfilep,(int32 *)&ud.playerai,sizeof(int32)) != sizeof(int32)) goto corrupt;
+      if (kread(recfilep,(char *)&ud.user_name[0][0],sizeof(ud.user_name)) != sizeof(ud.user_name)) goto corrupt;
+      if (kread(recfilep,(int32 *)&ud.auto_run,sizeof(int32)) != sizeof(int32)) goto corrupt;
++#ifdef SKINKMAX
++     if (demo_v15) {
++        // 1.5's: boardfilename[128], then each player's aim_mode, a byte;
++        // it always aimed for the player and always switched weapons
++        memset(boardfilename, 0, sizeof(boardfilename));
++        if (kread(recfilep,(char *)boardfilename,128) != 128) goto corrupt;
++        boardfilename[127] = 0;
++        if( boardfilename[0] != 0 )
++        {
++           ud.m_level_number = 7;
++           ud.m_volume_number = 0;
++        }
++        for(i=0;i<ud.multimode;i++) {
++           unsigned char aim;
++           if (kread(recfilep,&aim,1) != 1) goto corrupt;
++           ps[i].aim_mode = aim;
++           ps[i].auto_aim = 1;
++           ps[i].weaponswitch = 3;
++        }
++        goto header_read;
++     }
++#endif
+      if (kread(recfilep,(char *)boardfilename,sizeof(boardfilename)) != sizeof(boardfilename)) goto corrupt;
+      if( boardfilename[0] != 0 )
+      {
+@@ -8206,6 +8241,9 @@ char opendemoread(char which_demo) // 0 = mine
+        if (kread(recfilep,(int32 *)&ps[i].auto_aim,sizeof(int32)) != sizeof(int32)) goto corrupt;   // JBF 20031126
+        if (kread(recfilep,(int32 *)&ps[i].weaponswitch,sizeof(int32)) != sizeof(int32)) goto corrupt;
+     }
++#ifdef SKINKMAX
++header_read:
++#endif
+ 
+      ud.god = ud.cashman = ud.eog = ud.showallmap = 0;
+      ud.clipping = ud.scrollmode = ud.overhead_on = 0;
+@@ -8361,6 +8399,28 @@ int playback(void)
+             {
+                 i = 0;
+                 l = min(ud.reccnt,RECSYNCBUFSIZ);
++#ifdef SKINKMAX
++                if (demo_v15) {
++                    static unsigned char packed[RECSYNCBUFSIZ*10];
++                    int k;
++                    if (kdfread(packed,10*ud.multimode,l/ud.multimode,recfilep) != (unsigned)(l/ud.multimode)) {
++                        buildprintf("Demo %d is corrupt.\n", which_demo-1);
++                        foundemo = 0;
++                        ud.reccnt = 0;
++                        kclose(recfilep);
++                        ps[myconnectindex].gm |= MODE_MENU;
++                        break;
++                    }
++                    for (k = 0; k < l; k++) {
++                        const unsigned char *r = &packed[k*10];
++                        recsync[k].avel = (signed char)r[0];
++                        recsync[k].horz = (signed char)r[1];
++                        recsync[k].fvel = (short)(r[2] | r[3] << 8);
++                        recsync[k].svel = (short)(r[4] | r[5] << 8);
++                        recsync[k].bits = r[6] | r[7] << 8 | r[8] << 16 | (unsigned)r[9] << 24;
++                    }
++                } else
++#endif
+                 if (kdfread(recsync,sizeof(input)*ud.multimode,l/ud.multimode,recfilep) != (unsigned)(l/ud.multimode)) {
+                     buildprintf("Demo %d is corrupt.\n", which_demo-1);
+                     foundemo = 0;
