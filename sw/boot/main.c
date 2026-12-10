@@ -5,7 +5,9 @@
 // system is copying one file onto the card, from any computer.
 //
 // What it does goes on the screen (8x8 text, as OpenSBI's console) and into
-// the bring-up log.
+// the bring-up log. SKINKMAX.PIC, by it on the card (tools/mkpic.py), is a
+// picture to show under the text, if it's there; a bar under that shows
+// SKINKMAX.BIN loading.
 #include <stddef.h>
 #include <stdint.h>
 #include "../lib/font8x8_basic.h"
@@ -34,15 +36,28 @@ static uint64_t four(unsigned bits, uint64_t fg)
 	return w;
 }
 
-static void draw(char ch, uint64_t fg)
+// A character at pixel (x, y), x a multiple of 4, on black
+static void glyph(unsigned x, unsigned y, char ch, uint64_t fg)
 {
 	const char *g = font8x8_basic[(unsigned char)ch & 0x7F];
-	volatile uint64_t *p = (volatile uint64_t *)(SCREEN + (uint64_t)row * 8 * PITCH + col * 16);
-	for (int y = 0; y < 8; y++) {
-		unsigned bits = (unsigned char)g[y];
+	volatile uint64_t *p = (volatile uint64_t *)(SCREEN + (uint64_t)y * PITCH + x * 2);
+	for (int r = 0; r < 8; r++) {
+		unsigned bits = (unsigned char)g[r];
 		p[0] = four(bits, fg);
 		p[1] = four(bits >> 4, fg);
 		p += PITCH / 8;
+	}
+}
+
+static void draw(char ch, uint64_t fg) { glyph(col * 8, row * 8, ch, fg); }
+
+// A rectangle of one colour; x and w multiples of 4
+static void fill(unsigned x, unsigned y, unsigned w, unsigned h, uint64_t c)
+{
+	uint64_t c4 = c | c << 16 | c << 32 | c << 48;
+	for (unsigned j = 0; j < h; j++) {
+		volatile uint64_t *p = (volatile uint64_t *)(SCREEN + (uint64_t)(y + j) * PITCH + x * 2);
+		for (unsigned i = 0; i < w / 4; i++) p[i] = c4;
 	}
 }
 
@@ -65,6 +80,8 @@ static void say_in(uint64_t fg, const char *s)
 #define GREY  0xAD55ull   // VGA's light grey
 #define RED   0xF800ull
 #define GREEN 0x07E0ull
+#define SAND  0xE50Eull   // the bar, the lizard's colour (0xE0A070)
+#define DARK  0x52AAull   // VGA's dark grey
 
 static char line[128];
 
@@ -96,6 +113,12 @@ static const char *fmt(const char *f, uint64_t a, uint64_t b, uint64_t c)
 	return line;
 }
 
+// Text at a row and column, to the screen only
+static void text_at(int r, int c, const char *s, uint64_t fg)
+{
+	for (; *s && c < COLS; s++, c++) glyph(c * 8, r * 8, *s, fg);
+}
+
 static void screen_init(void)
 {
 	volatile uint64_t *p = (volatile uint64_t *)SCREEN;
@@ -115,10 +138,10 @@ static void fail(const char *why)
 
 // ---- The card's FAT32 partition ----
 
-static uint8_t sec[512];
-static uint8_t fat_sec[512];
+static uint8_t sec[512] __attribute__((aligned(8)));
+static uint8_t fat_sec[512] __attribute__((aligned(8)));
 static uint32_t fat_sec_lba = ~0u;
-static uint32_t fat_lba, data_lba, spc;
+static uint32_t fat_lba, data_lba, spc, root_dir;
 
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static uint32_t le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -141,6 +164,115 @@ static uint32_t next_cluster(uint32_t c)
 static uint32_t cluster_lba(uint32_t c) { return data_lba + (c - 2) * spc; }
 
 static int is_end(uint32_t c) { return c < 2 || c >= 0x0FFFFFF8; }
+
+// A file in the root directory, by its 8.3 name ("SKINKMAXBIN"): its first
+// cluster and its size; 0 if it isn't there
+static int find(const char *name, uint32_t *first, uint32_t *size)
+{
+	for (uint32_t c = root_dir; !is_end(c); c = next_cluster(c)) {
+		for (uint32_t s = 0; s < spc; s++) {
+			read_or_fail(cluster_lba(c) + s, sec);
+			for (int e = 0; e < 16; e++) {
+				const uint8_t *d = sec + e * 32;
+				if (d[0] == 0) return 0;
+				if (d[0] == 0xE5 || (d[11] & 0x0F) == 0x0F || (d[11] & 0x18)) continue;
+				int same = 1;
+				for (int i = 0; i < 11; i++) same &= d[i] == (uint8_t)name[i];
+				if (same) {
+					*first = (uint32_t)le16(d + 20) << 16 | le16(d + 26);
+					*size = le32(d + 28);
+					return 1;
+				}
+			}
+		}
+	}
+	return 0;
+}
+
+// A file's first blocks blocks into dst, whole blocks (the last one's
+// slack too, past the file's end), a run of clusters that follow each
+// other on the card at a time; each, if not null, told how many have come
+static uint32_t run_start;
+static void (*file_each)(uint32_t done);
+static void run_each(uint32_t got) { file_each(run_start + got); }
+
+static void load(const char *name, uint32_t first, uint32_t blocks, uint8_t *dst,
+		 void (*each)(uint32_t done))
+{
+	file_each = each;
+	uint32_t done = 0, c = first;
+	while (done < blocks) {
+		if (is_end(c)) fail(fmt("%s ends early on the card.", (uint64_t)name, 0, 0));
+		uint32_t lba = cluster_lba(c), n = spc;
+		for (;;) {
+			c = next_cluster(c);
+			if (done + n >= blocks || n + spc > 65535 || is_end(c) || cluster_lba(c) != lba + n)
+				break;
+			n += spc;
+		}
+		if (n > blocks - done) n = blocks - done;
+		run_start = done;
+		if (sd_read_blocks(lba, n, dst + (uint64_t)done * 512, each ? run_each : 0) != SD_OK)
+			fail(fmt("Can't read the card's blocks %u to %u.", lba, lba + n - 1, 0));
+		done += n;
+	}
+}
+
+// ---- The picture, and the bar under it ----
+
+#define PIC_Y   (6 * 8)   // under the text
+#define PIC_MAXW 640
+#define PIC_MAXH 360
+
+// SKINKMAX.PIC, if it's there and right, centred under the text; the
+// picture's height, or 0
+static unsigned picture(void)
+{
+	uint32_t first, size;
+	if (!find("SKINKMAXPIC", &first, &size)) return 0;
+	if (size < 16 || size > 16 + PIC_MAXW * PIC_MAXH * 2) {
+		log_printf("SKINKMAX.PIC is the wrong size\n");
+		return 0;
+	}
+	const uint8_t *p = (const uint8_t *)LOAD_ADDR;
+	load("SKINKMAX.PIC", first, (size + 511) / 512, (uint8_t *)LOAD_ADDR, 0);
+	unsigned w = le16(p + 8), h = le16(p + 10);
+	int magic = 1;
+	for (int i = 0; i < 8; i++) magic &= p[i] == (uint8_t)"SKMXPIC1"[i];
+	if (!magic || w == 0 || h == 0 || w > PIC_MAXW || h > PIC_MAXH || size < 16 + w * h * 2) {
+		log_printf("SKINKMAX.PIC isn't a picture\n");
+		return 0;
+	}
+	const uint16_t *src = (const uint16_t *)(p + 16);
+	unsigned x0 = (640 - w) / 2;
+	for (unsigned y = 0; y < h; y++) {
+		volatile uint16_t *d = (volatile uint16_t *)(SCREEN + (uint64_t)(PIC_Y + y) * PITCH) + x0;
+		for (unsigned x = 0; x < w; x++) d[x] = *src++;
+	}
+	log_printf("SKINKMAX.PIC, %u x %u\n", w, h);
+	return h;
+}
+
+// The bar: from x 8 to 631, under the picture (or the text), its numbers
+// on the row under it
+#define BAR_X 8
+#define BAR_W 624
+#define BAR_H 6
+static unsigned bar_y, bar_text_row, bar_done;
+static uint32_t total_blocks;
+
+static void progress(uint32_t done)
+{
+	unsigned w = (unsigned)((uint64_t)done * BAR_W / total_blocks) & ~3u;
+	if (w <= bar_done && done != 0) return;
+	if (w > bar_done) {
+		fill(BAR_X + bar_done, bar_y, w - bar_done, BAR_H, SAND);
+		bar_done = w;
+	}
+	uint32_t kb = total_blocks / 2;
+	text_at(bar_text_row, 1, fmt("%u%   %u / %u KB   ", (uint64_t)done * 100 / total_blocks,
+				     done < total_blocks ? done / 2 : kb, kb), GREY);
+}
 
 int main(void)
 {
@@ -169,52 +301,26 @@ int main(void)
 	spc = sec[13];
 	fat_lba = part + le16(sec + 14);
 	data_lba = fat_lba + sec[16] * le32(sec + 36);
-	uint32_t dir = le32(sec + 44);
+	root_dir = le32(sec + 44);
 
-	// SKINKMAX.BIN in the root directory
-	uint32_t first = 0, size = 0;
-	int found = 0;
-	for (uint32_t c = dir; !is_end(c) && !found; c = next_cluster(c)) {
-		for (uint32_t s = 0; s < spc && !found; s++) {
-			read_or_fail(cluster_lba(c) + s, sec);
-			for (int e = 0; e < 16; e++) {
-				const uint8_t *d = sec + e * 32;
-				if (d[0] == 0) goto searched;
-				if (d[0] == 0xE5 || (d[11] & 0x0F) == 0x0F || (d[11] & 0x18)) continue;
-				int same = 1;
-				for (int i = 0; i < 11; i++) same &= d[i] == (uint8_t)"SKINKMAXBIN"[i];
-				if (same) {
-					first = (uint32_t)le16(d + 20) << 16 | le16(d + 26);
-					size = le32(d + 28);
-					found = 1;
-					break;
-				}
-			}
-		}
-	}
-searched:
-	if (!found) fail("SKINKMAX.BIN isn't on the card's first partition.");
-	if (size == 0 || size > LOAD_MAX) fail("SKINKMAX.BIN is empty or too big.");
+	uint32_t first, size;
+	if (!find("SKINKMAXBIN", &first, &size)) fail("SKINKMAX.BIN isn't on the card's first partition.");
+	if (size == 0 || size > LOAD_MAX - 512) fail("SKINKMAX.BIN is empty or too big.");
 
-	// Into RAM, a cluster at a time
 	say_in(GREY, fmt("Loading SKINKMAX.BIN, %u KB\n", (size + 1023) / 1024, 0, 0));
+	unsigned h = picture();
+	unsigned bar_row = h ? (PIC_Y + h + 16) / 8 : 5;
+	bar_y = bar_row * 8 + 1;
+	bar_text_row = bar_row + 1;
+	total_blocks = (size + 511) / 512;
+	fill(BAR_X, bar_y, BAR_W, BAR_H, DARK);
+	progress(0);
+
 	uint64_t t0 = skinkmax_mtime();
-	uint8_t *dst = (uint8_t *)LOAD_ADDR;
-	uint32_t left = size;
-	for (uint32_t c = first; left; c = next_cluster(c)) {
-		if (is_end(c)) fail("SKINKMAX.BIN ends early on the card.");
-		for (uint32_t s = 0; s < spc && left; s++) {
-			if (left >= 512) {
-				read_or_fail(cluster_lba(c) + s, dst);
-				dst += 512;
-				left -= 512;
-			} else {
-				read_or_fail(cluster_lba(c) + s, sec);
-				for (uint32_t i = 0; i < left; i++) *dst++ = sec[i];
-				left = 0;
-			}
-		}
-	}
+	load("SKINKMAX.BIN", first, total_blocks, (uint8_t *)LOAD_ADDR, progress);
+	progress(total_blocks);
+	row = bar_row + 3;
+	col = 0;
 	uint64_t us = (skinkmax_mtime() - t0) * 1000000 / skinkmax_timebase();
 	if (us == 0) us = 1;
 	say_in(GREY, fmt("Loaded in %u ms, %u KB/s", us / 1000, (uint64_t)size * 1000000 / 1024 / us, 0));
