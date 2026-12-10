@@ -49,7 +49,9 @@
 #     shadow's useradd and the other tools for accounts and groups; sudo,
 #     for the wheel group. Vim (vi too) and nano; less; mandoc's man, with
 #     zlib, which it links. ALSA's library and utilities, and sbiload.
-#     htop, from the checkout in $(HTOP) (~/htop by default). apk-tools'
+#     htop, from the checkout in $(HTOP) (~/htop by default). tcc, the Tiny
+#     C Compiler, from the checkout in $(TINYCC) (~/projects/tinycc by
+#     default), with musl-dev, musl's headers and start-up files. apk-tools'
 #     apk, the package manager, on OpenSSL's libraries. Each of these is a
 #     package, and the root filesystem is what apk installs from them.
 #   musl, from the checkout in $(MUSL) (~/musl by default), built out of its
@@ -90,6 +92,7 @@ SHA_cmake       := 11c5a28f90053b0c43d0dec3d0ad579347fc277199c005206b963c19aae51
 
 MUSL ?= $(HOME)/musl
 HTOP ?= $(HOME)/htop
+TINYCC ?= $(HOME)/projects/tinycc
 
 SINIT_URL    := https://git.suckless.org/sinit
 SINIT_COMMIT := 28c44b6b94a870f2942c37f9cfbae8b770595712
@@ -781,6 +784,34 @@ $(B)/htop-root/usr/bin/htop: $(HTOP)/.git/HEAD $(wildcard $(HTOP)/.git/refs/head
 	$(MAKE) -C $(B)/htop -j$(JOBS) >/dev/null
 	$(MAKE) -C $(B)/htop install DESTDIR=$(B)/htop-root >/dev/null
 
+# tcc, the Tiny C Compiler, from the checkout in $(TINYCC)
+# (~/projects/tinycc by default): its commit, cloned into build/, so the
+# checkout's own tree is left as it is. tcc's Makefile compiles its runtime
+# library (lib/) with the tcc it has just built, which here runs only on the
+# board, so build/tinycc-host makes a RISC-V tcc that runs on this machine
+# for that; c2str, which turns tcc's predefined macros into C at build time,
+# is built for this machine for the same reason. On the board, tcc looks for
+# headers in its own directory and /usr/include (musl-dev's), libraries in
+# /usr/lib, and links with musl's dynamic linker
+TINYCC_GIT := $(TINYCC)/.git/HEAD $(wildcard $(TINYCC)/.git/refs/heads/*)
+$(B)/tinycc-host/riscv64-tcc: $(TINYCC_GIT)
+	rm -rf $(B)/tinycc-host
+	git clone -q $(TINYCC) $(B)/tinycc-host
+	cd $(B)/tinycc-host && ./configure >/dev/null
+	$(MAKE) -C $(B)/tinycc-host riscv64-tcc >/dev/null
+
+$(B)/tinycc-root/usr/bin/tcc: $(TINYCC_GIT) $(B)/tinycc-host/riscv64-tcc $(LIBC)
+	rm -rf $(B)/tinycc $(B)/tinycc-root
+	git clone -q $(TINYCC) $(B)/tinycc
+	cd $(B)/tinycc && ./configure --prefix=/usr --cpu=riscv64 --cc="$(UCCL)" \
+		--ar=llvm-ar$(LLVM_SUFFIX) --config-musl --sysincludepaths="{B}/include:/usr/include" \
+		--libpaths="{B}:/usr/lib" --crtprefix=/usr/lib --elfinterp=/lib/ld-musl-riscv64.so.1 >/dev/null
+	$(MAKE) -C $(B)/tinycc c2str.exe CC=cc >/dev/null
+	$(MAKE) -C $(B)/tinycc -j$(JOBS) \
+		XTCC="$(B)/tinycc-host/riscv64-tcc -nostdinc -I$(B)/tinycc/include -I$(MR)/usr/include" \
+		XAR="$(B)/tinycc-host/riscv64-tcc -ar" >/dev/null
+	$(MAKE) -C $(B)/tinycc install DESTDIR=$(B)/tinycc-root >/dev/null
+
 # fastfetch, by CMake, on its own copy of yyjson, with none of the
 # libraries it can use for graphics, desktops, image logos and the like
 # (FF_OFF), which the board doesn't have; into build/fastfetch-root
@@ -905,6 +936,20 @@ $(P)/musl.stamp: $(LIBC)
 	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(P)/musl/usr/lib/
 	touch $@
 $(eval $(call package,musl,$(MUSL_PKGVER),r0,The C library,MIT,https://musl.libc.org))
+
+# musl-dev: musl's headers, the C start-up files, libc.a for static links,
+# and the empty libm.a, libpthread.a and the rest, whose functions are in
+# libc, so -lm and the like work: for compiling on the board (tcc), as
+# Alpine's musl-dev
+MUSL_DEV_LIBS := crt1.o crti.o crtn.o Scrt1.o rcrt1.o libc.a \
+	libcrypt.a libdl.a libm.a libpthread.a libresolv.a librt.a libutil.a libxnet.a
+$(P)/musl-dev.stamp: $(LIBC)
+	rm -rf $(P)/musl-dev
+	mkdir -p $(P)/musl-dev/usr/lib
+	$(MAKE) -C $(MB) install-headers DESTDIR=$(P)/musl-dev >/dev/null
+	cp $(addprefix $(MR)/usr/lib/,$(MUSL_DEV_LIBS)) $(P)/musl-dev/usr/lib/
+	touch $@
+$(eval $(call package,musl-dev,$(MUSL_PKGVER),r2,The C library's headers and start-up files,MIT,https://musl.libc.org,musl))
 
 $(P)/sinit.stamp: $(B)/sinit/sinit
 	rm -rf $(P)/sinit
@@ -1152,6 +1197,20 @@ $(P)/htop.stamp: $(B)/htop-root/usr/bin/htop
 	llvm-strip$(LLVM_SUFFIX) $(P)/htop/usr/bin/htop
 	touch $@
 $(eval $(call package,htop,$(HTOP_PKGVER),r0,The interactive process viewer,GPL-2.0-or-later,https://htop.dev))
+
+# tcc: the compiler, its runtime library and headers, and its manual page;
+# its version is the checkout's VERSION (0.9.28rc as 0.9.28_rc) and its
+# commit's date
+TINYCC_PKGVER = $(shell sed 's/rc/_rc/' $(TINYCC)/VERSION)_git$(shell git -C $(TINYCC) log -1 --format=%cd --date=format:%Y%m%d)
+$(P)/tcc.stamp: $(B)/tinycc-root/usr/bin/tcc
+	rm -rf $(P)/tcc
+	mkdir -p $(P)/tcc/usr/bin $(P)/tcc/usr/lib $(P)/tcc/usr/share/man/man1
+	cp $< $(P)/tcc/usr/bin/
+	cp -R $(B)/tinycc-root/usr/lib/tcc $(P)/tcc/usr/lib/
+	cp $(B)/tinycc-root/usr/share/man/man1/tcc.1 $(P)/tcc/usr/share/man/man1/
+	llvm-strip$(LLVM_SUFFIX) $(P)/tcc/usr/bin/tcc
+	touch $@
+$(eval $(call package,tcc,$(TINYCC_PKGVER),r0,The Tiny C Compiler,LGPL-2.1-or-later,https://repo.or.cz/tinycc.git,musl-dev))
 
 # fastfetch, stripped, with its manual page, bash completion, presets and
 # licence (not fish's or zsh's completions); and Skink Max's settings for
@@ -1435,6 +1494,7 @@ clean:
 		$(APK_SRC) $(B)/apk-build $(B)/apk-root $(B)/apk-host $(B)/pkg $(B)/repo $(B)/lua-host \
 		$(B)/lua-$(LUA_VER) $(B)/lua-root
 	rm -rf $(B)/htop $(B)/htop-root
+	rm -rf $(B)/tinycc $(B)/tinycc-host $(B)/tinycc-root
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
 	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.patched $(B)/ubase/.built $(B)/dash/.patched \
 		$(B)/fbdoom/.patched $(B)/duke3d/.patched
