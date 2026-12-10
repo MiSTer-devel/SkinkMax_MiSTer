@@ -14,3 +14,7 @@ Changed here, each marked "Skink Max" in the file:
   `DAC_OUTPUT_WIDTH` 16, the chip's own samples; `INSTANTIATE_TIMERS` 1, so
   the status register and IRQ work; `CLK_DIV_COUNT` 256, set by hand.
 - `host_if.sv`, `opl3.sv`: the write FIFO's full flag out as `wr_full`.
+- `channels.sv`: left is output A only and right is B only, as the chip's
+  DOAB output and Nuked-OPL3's `OPL3_Generate`
+  (https://github.com/nukeykt/Nuked-OPL3, `opl3.c`); upstream added A+C
+  and B+D, so OPL2-mode channels, which go to all four, came out doubled.

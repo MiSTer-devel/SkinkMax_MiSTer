@@ -246,17 +246,14 @@ module channels
                 signals.add_d = (self.bank_num == 0 && !is_new) || chd;
             end
 
-            unique case ({signals.add_a, signals.add_c})
-            'b01, 'b10: next_self.channel_l_acc_pre_clamp = self.channel_l_acc_pre_clamp + signals.channel_out;
-            'b11:       next_self.channel_l_acc_pre_clamp = self.channel_l_acc_pre_clamp + signals.channel_out*2;
-            default:;
-            endcase
-
-            unique case ({signals.add_b, signals.add_d})
-            'b01, 'b10: next_self.channel_r_acc_pre_clamp = self.channel_r_acc_pre_clamp + signals.channel_out;
-            'b11:       next_self.channel_r_acc_pre_clamp = self.channel_r_acc_pre_clamp + signals.channel_out*2;
-            default:;
-            endcase
+            // Skink Max: left is A and right is B only, as the chip's DOAB
+            // output and Nuked-OPL3's OPL3_Generate; C and D aren't
+            // added in (upstream added A+C and B+D, doubling OPL2-mode
+            // channels, which go to all four)
+            if (signals.add_a)
+                next_self.channel_l_acc_pre_clamp = self.channel_l_acc_pre_clamp + signals.channel_out;
+            if (signals.add_b)
+                next_self.channel_r_acc_pre_clamp = self.channel_r_acc_pre_clamp + signals.channel_out;
 
             if (self.channel_num == NUM_CHANNELS_PER_BANK - 1) begin
                 if (self.bank_num == 1) begin
@@ -325,21 +322,14 @@ module channels
                 signals.add_d = chd && connection_sel[self.channel_num+3];
             end
 
-            /*
-            * The 4 16-bit output channels are normally combined into right and left in the analog domain
-            * after the YAC512 DAC outputs. Here we'll just add digitally.
-            */
-            unique case ({signals.add_a, signals.add_c})
-            'b01, 'b10: next_self.channel_l_acc_pre_clamp = self.channel_l_acc_pre_clamp + signals.channel_out;
-            'b11:       next_self.channel_l_acc_pre_clamp = self.channel_l_acc_pre_clamp + signals.channel_out*2;
-            default:;
-            endcase
-
-            unique case ({signals.add_b, signals.add_d})
-            'b01, 'b10: next_self.channel_r_acc_pre_clamp = self.channel_r_acc_pre_clamp + signals.channel_out;
-            'b11:       next_self.channel_r_acc_pre_clamp = self.channel_r_acc_pre_clamp + signals.channel_out*2;
-            default:;
-            endcase
+            // Skink Max: left is A and right is B only, as the chip's DOAB
+            // output and Nuked-OPL3's OPL3_Generate; C and D aren't
+            // added in (upstream added A+C and B+D, doubling OPL2-mode
+            // channels, which go to all four)
+            if (signals.add_a)
+                next_self.channel_l_acc_pre_clamp = self.channel_l_acc_pre_clamp + signals.channel_out;
+            if (signals.add_b)
+                next_self.channel_r_acc_pre_clamp = self.channel_r_acc_pre_clamp + signals.channel_out;
 
             if (self.channel_num == 2) begin
                 if (self.bank_num == NUM_BANKS - 1)
