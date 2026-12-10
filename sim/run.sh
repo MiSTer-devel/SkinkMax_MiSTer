@@ -30,7 +30,18 @@ esac
 if [ -n "$TRACE_IO" ]; then OBJ=$OBJ-trace; DEFS="$DEFS +define+SKINKMAX_TRACE_IO"; fi
 SRC="rtl/vexii/VexiiRiscv.v rtl/skinkmax_cdc.sv rtl/skinkmax_clint.sv rtl/skinkmax_plic.sv rtl/skinkmax_spi.sv rtl/skinkmax_io.sv
 	rtl/skinkmax_ddr.sv rtl/skinkmax_sdram.sv rtl/skinkmax_video.sv rtl/skinkmax_rtc.sv rtl/skinkmax_ps2.sv
-	rtl/skinkmax_input.sv rtl/skinkmax_sound.sv rtl/skinkmax_rng.sv rtl/skinkmax_uart.sv rtl/skinkmax_memstat.sv rtl/skinkmax_soc.sv sys/hps_io.sv
+	rtl/skinkmax_input.sv rtl/skinkmax_sound.sv rtl/skinkmax_rng.sv rtl/skinkmax_uart.sv rtl/skinkmax_memstat.sv
+	rtl/skinkmax_opl3.sv rtl/skinkmax_soc.sv sys/hps_io.sv
+	rtl/opl3/opl3_pkg.sv rtl/opl3/afifo.v rtl/opl3/synchronizer.sv rtl/opl3/edge_detector.sv
+	rtl/opl3/pipeline_sr.sv rtl/opl3/mem_simple_dual_port.sv
+	rtl/opl3/mem_simple_dual_port_async_read.sv rtl/opl3/mem_multi_bank.sv
+	rtl/opl3/mem_multi_bank_reset.sv rtl/opl3/clk_div.sv rtl/opl3/reset_sync.sv rtl/opl3/leds.sv
+	rtl/opl3/timer.sv rtl/opl3/timers.sv rtl/opl3/trick_sw_detection.sv rtl/opl3/host_if.sv
+	rtl/opl3/opl3_log_sine_lut.sv rtl/opl3/opl3_exp_lut.sv rtl/opl3/ksl_add_rom.sv
+	rtl/opl3/calc_phase_inc.sv rtl/opl3/calc_envelope_shift.sv rtl/opl3/calc_rhythm_phase.sv
+	rtl/opl3/tremolo.sv rtl/opl3/vibrato.sv rtl/opl3/phase_generator.sv rtl/opl3/envelope_generator.sv
+	rtl/opl3/operator.sv rtl/opl3/control_operators.sv rtl/opl3/dac_prep.sv rtl/opl3/channels.sv
+	rtl/opl3/opl3.sv
 	sim/sdram_chip.sv sim/sd_card.sv sim/tb_soc.sv"
 if [ ! -x $OBJ/Vtb_soc ] || [ -n "$(find $SRC -newer $OBJ/Vtb_soc)" ]; then
 	mkdir -p $OBJ

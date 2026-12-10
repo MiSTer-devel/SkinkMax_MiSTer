@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-// Skink Max: skinkmax_soc in Verilator (--timing), with its three clocks,
+// Skink Max: skinkmax_soc in Verilator (--timing), with its four clocks,
 // against models of what's outside it:
 //
 //   * MiSTer's DDRAM port: an Avalon-MM slave that's deliberately awkward,
@@ -22,7 +22,8 @@
 //     host's commands as Main_MiSTer does (user_io.cpp), and once the LEDs
 //     are set, typing A (1C F0 1C); a mouse event every 20,000 cycles and a
 //     pad change every 30,000, in patterns the test checks.
-//   * The sound out: while it plays, each frame must be the next of the
+//   * The sound device's out (before the mix with the OPL3, which is a
+//     clock later): while it plays, each frame must be the next of the
 //     test's pattern (left n, right ~n).
 //
 // The clocks drift against each other (their periods rounded to 1 ps), as
@@ -47,11 +48,12 @@ module tb_soc
 	parameter real D_SD  = 3.0
 );
 
-// ---- Clocks: 70 MHz, 116.67 MHz, 25 MHz ----
-reg clk_sys = 0, clk_mem = 0, clk_vid = 0;
-always #7.143 clk_sys = ~clk_sys;
-always #4.286 clk_mem = ~clk_mem;
-always #20.0  clk_vid = ~clk_vid;
+// ---- Clocks: 70 MHz, 116.67 MHz, 25 MHz, and the OPL3's 12.727 MHz ----
+reg clk_sys = 0, clk_mem = 0, clk_vid = 0, clk_opl = 0;
+always #7.143  clk_sys = ~clk_sys;
+always #4.286  clk_mem = ~clk_mem;
+always #20.0   clk_vid = ~clk_vid;
+always #39.286 clk_opl = ~clk_opl;
 
 // ---- The SoC ----
 reg         reset = 1;
@@ -93,7 +95,7 @@ initial for (int i = 0; i < 6; i++) begin joystick[i] = 0; analog_l[i] = 0; anal
 
 skinkmax_soc soc
 (
-	.clk(clk_sys), .clk_mem(clk_mem), .clk_vid(clk_vid), .reset(reset),
+	.clk(clk_sys), .clk_mem(clk_mem), .clk_vid(clk_vid), .clk_opl(clk_opl), .reset(reset),
 	.ioctl_download(ioctl_download), .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout), .ioctl_wait(ioctl_wait),
 	.running(running),
@@ -354,14 +356,14 @@ always @(posedge clk_sys) begin
 	played_was <= soc.sound.played;
 	if (soc.sound.played == 0) snd_next <= 0;
 	else if (soc.sound.play && soc.sound.played == played_was + 1) begin
-		if (audio_l != snd_next || audio_r != ~snd_next) begin
+		if (soc.pcm_l != snd_next || soc.pcm_r != ~snd_next) begin
 			if (snd_wrong < 10) $display("[SOUND] frame %0d: %04x %04x, expected %04x %04x",
-			                            snd_frames, audio_l, audio_r, snd_next, ~snd_next);
+			                            snd_frames, soc.pcm_l, soc.pcm_r, snd_next, ~snd_next);
 			snd_wrong <= snd_wrong + 1;
 		end
 		if (snd_frames == 0) snd_first <= cycle;
 		snd_last   <= cycle;
-		snd_next   <= audio_l + 1'd1;
+		snd_next   <= soc.pcm_l + 1'd1;
 		snd_frames <= snd_frames + 1;
 	end
 end
