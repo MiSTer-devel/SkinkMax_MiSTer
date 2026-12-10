@@ -1211,9 +1211,10 @@ $(eval $(call package,fbdoom,0_git20261021,r3,Doom on the framebuffer with its m
 # Duke Nukem 3D: JFDuke3D, its software renderer, with patches/duke3d's
 # Skink Max layer (from czduke's) in place of SDL: the picture on the
 # framebuffer, the keyboard from the virtual terminal, the mouse from its
-# event device, the sound effects through ALSA. No music yet. No game data:
-# the player's own goes in ~/duke3d, with the game's configuration, saves
-# and log
+# event device, the sound effects through ALSA, the music on the OPL3 by
+# Apogee's own AL_MIDI (from Rise of the Triad's source release) with the
+# game's own instruments. No game data: the player's own goes in
+# ~/duke3d, with the game's configuration, saves and log
 $(B)/duke3d/.cloned:
 	rm -rf $(B)/duke3d
 	git clone -q $(DUKE3D_URL) $(B)/duke3d
@@ -1243,7 +1244,7 @@ $(B)/pkg/duke3d.stamp: $(B)/duke3d/build-skinkmax/duke3d
 	cp $< $(B)/pkg/duke3d/usr/bin/
 	llvm-strip$(LLVM_SUFFIX) $(B)/pkg/duke3d/usr/bin/duke3d
 	touch $@
-$(eval $(call package,duke3d,0_git20260102,r1,Duke Nukem 3D (JFDuke3D) on the framebuffer,GPL-2.0-or-later AND LicenseRef-BUILDLIC,https://github.com/jonof/jfduke3d))
+$(eval $(call package,duke3d,0_git20260102,r2,Duke Nukem 3D (JFDuke3D) on the framebuffer,GPL-2.0-or-later AND LicenseRef-BUILDLIC,https://github.com/jonof/jfduke3d))
 
 # Lua: lua and luac, stripped, their manual pages, and the empty
 # directories its modules go in

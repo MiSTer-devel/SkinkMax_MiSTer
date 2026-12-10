@@ -21,7 +21,7 @@ index 0000000..bd311ed
 +CPPFLAGS += -I$(ENGINE)/include -I$(ENGINE)/src -I$(MACT) -I$(AUDIO)/include -I$(AUDIO)/src -I$(GAME)
 +# Software renderer only, no assembly; RENDERTYPESDL is the engine's
 +# generic Unix code, its SDL layer replaced by skinkmax/layer.c
-+CPPFLAGS += -DRENDERTYPESDL=1 -DSKINKMAX -DHAVE_ALSA_PCM
++CPPFLAGS += -DRENDERTYPESDL=1 -DSKINKMAX -DHAVE_ALSA_PCM -DHAVE_OPL3
 +UPSTREAM_CFLAGS := -std=gnu99 -fno-strict-aliasing -w
 +LDLIBS += -lasound -lpthread -lm
 +
@@ -29,7 +29,7 @@ index 0000000..bd311ed
 +	osd pragmas scriptfile textfont talltextfont smalltextfont version
 +MACT_SRCS   := util_lib file_lib control keyboard mouse mathutil scriplib animlib
 +AUDIO_SRCS  := drivers fx_man cd multivoc mix mixst pitch vorbis music midi driver_nosound asssys \
-+	driver_alsa_pcm
++	driver_alsa_pcm driver_opl3 al_midi gmtimbre
 +GAME_SRCS   := game actors gamedef global menues player premap sector rts config \
 +	osdfuncs osdcmds grpscan sounds version
 +PORT_SRCS   := layer
