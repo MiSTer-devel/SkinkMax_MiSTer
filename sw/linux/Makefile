@@ -426,10 +426,13 @@ $(B)/dash-build/src/dash: $(B)/dash/.patched $(MR)/usr/lib/libedit.so
 
 # pppd, for the link to the MiSTer's pppd (etc/ppp/peers/mister): no
 # OpenSSL, PAM, pcap or plugins, so none of Microsoft's extensions or
-# EAP-TLS; no IPv6, as the kernel has none. Its configure is made by its
-# autogen.sh.
+# EAP-TLS; no IPv6, as the kernel has none. Its configure is made by
+# autoreconf, in a clean checkout, as its autogen.sh does, but for the
+# configure it runs there too (it ignores NOCONFIGURE), which stops one in
+# build/ppp-build.
 $(B)/ppp-build/pppd/pppd: $(B)/ppp/.cloned $(LIBC)
-	cd $(B)/ppp && NOCONFIGURE=1 ./autogen.sh >/dev/null 2>&1
+	git -C $(B)/ppp clean -fdxq -e .cloned
+	cd $(B)/ppp && autoreconf --install --symlink >/dev/null 2>&1
 	rm -rf $(B)/ppp-build
 	mkdir -p $(B)/ppp-build
 	cd $(B)/ppp-build && $(B)/ppp/configure --host=riscv64-linux-musl CC="$(UCC)" \
