@@ -1358,8 +1358,11 @@ $(MB)/config.mak: $(MUSL)/configure
 		$(MUSL)/configure --target=riscv64 --prefix=/usr --syslibdir=/lib >/dev/null
 
 # The headers first: compiler-rt's builtins need the C library's and the
-# kernel's
-$(MR)/usr/include/stdio.h: $(MB)/config.mak $(KO)/.config
+# kernel's. The kernel's come from its source, whatever its .config says,
+# so a change of kernel option doesn't make them again, and with them
+# everything built on the C library; .config only comes first, as both
+# use the kernel's build tree
+$(MR)/usr/include/stdio.h: $(MB)/config.mak $(K)/Makefile | $(KO)/.config
 	$(MAKE) -C $(MB) install-headers DESTDIR=$(MR) >/dev/null
 	$(KMAKE) headers_install INSTALL_HDR_PATH=$(MR)/usr >/dev/null
 	@# musl's install copies only headers newer than the sysroot's, which
