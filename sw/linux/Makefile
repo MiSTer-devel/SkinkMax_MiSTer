@@ -1214,7 +1214,9 @@ $(eval $(call package,fbdoom,0_git20261021,r3,Doom on the framebuffer with its m
 # event device, the sound effects through ALSA, the music on the OPL3 by
 # Apogee's own AL_MIDI (from Rise of the Triad's source release) with the
 # game's own instruments; the original 1.5 demos, its own attract mode's,
-# played (02-demos-v15.patch). No game data: the player's own goes in
+# played (02-demos-v15.patch); the renderer's line loops rewritten for
+# RV64 (jfbuild/01-line-loops.patch) and built -O3 with LTO: 22.3 fps
+# in a demo against 15.6 before. No game data: the player's own goes in
 # ~/duke3d, with the game's configuration, saves and log
 $(B)/duke3d/.cloned:
 	rm -rf $(B)/duke3d
@@ -1245,7 +1247,7 @@ $(B)/pkg/duke3d.stamp: $(B)/duke3d/build-skinkmax/duke3d
 	cp $< $(B)/pkg/duke3d/usr/bin/
 	llvm-strip$(LLVM_SUFFIX) $(B)/pkg/duke3d/usr/bin/duke3d
 	touch $@
-$(eval $(call package,duke3d,0_git20260102,r3,Duke Nukem 3D (JFDuke3D) on the framebuffer,GPL-2.0-or-later AND LicenseRef-BUILDLIC,https://github.com/jonof/jfduke3d))
+$(eval $(call package,duke3d,0_git20260102,r4,Duke Nukem 3D (JFDuke3D) on the framebuffer,GPL-2.0-or-later AND LicenseRef-BUILDLIC,https://github.com/jonof/jfduke3d))
 
 # Lua: lua and luac, stripped, their manual pages, and the empty
 # directories its modules go in

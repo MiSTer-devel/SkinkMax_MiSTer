@@ -1,0 +1,186 @@
+diff --git a/src/a-c.c b/src/a-c.c
+index f7ab3fc..4be6aab 100644
+--- a/src/a-c.c
++++ b/src/a-c.c
+@@ -40,7 +40,34 @@ void setuphlineasm4(int bxinc, int byinc) { gbxinc = bxinc; gbyinc = byinc; }
+ void hlineasm4(int cnt, int skiploadincs, int paloffs, unsigned int by, unsigned int bx, void *p)
+ {
+ 	unsigned char *palptr, *pp;
++#ifdef SKINKMAX
++	// Skink Max: the same pixels, faster on a 64-bit in-order core. The
++	// texture coordinates are kept in the top 32 bits of 64, so they wrap
++	// as before and a shift right gives the index already zero-extended
++	// (RV64GC has no add.uw for that); and two pixels a pass, so one's
++	// loads overlap the other's work
++	const unsigned char *buf = gbuf;
++	const int sx = 64-glogx, lgy = glogy, sy = 64-glogy;
++	uint64_t bx64 = (uint64_t)bx << 32, by64 = (uint64_t)by << 32;
++	uint64_t bxinc64, byinc64;
+ 
++	palptr = &ghlinepal[paloffs];
++	pp = (unsigned char *)p;
++	if (!skiploadincs) { gbxinc = asm1; gbyinc = asm2; }
++	bxinc64 = (uint64_t)(unsigned int)gbxinc << 32;
++	byinc64 = (uint64_t)(unsigned int)gbyinc << 32;
++	for(;cnt>=1;cnt-=2)
++	{
++		unsigned char t0 = buf[((bx64>>sx)<<lgy)+(by64>>sy)];
++		unsigned char t1 = buf[(((bx64-bxinc64)>>sx)<<lgy)+((by64-byinc64)>>sy)];
++		bx64 -= bxinc64<<1;
++		by64 -= byinc64<<1;
++		pp[0] = palptr[t0];
++		pp[-1] = palptr[t1];
++		pp -= 2;
++	}
++	if (cnt == 0) *pp = palptr[buf[((bx64>>sx)<<lgy)+(by64>>sy)]];
++#else
+ 	palptr = &ghlinepal[paloffs];
+ 	pp = (unsigned char *)p;
+ 	if (!skiploadincs) { gbxinc = asm1; gbyinc = asm2; }
+@@ -51,6 +78,7 @@ void hlineasm4(int cnt, int skiploadincs, int paloffs, unsigned int by, unsigned
+ 		by -= gbyinc;
+ 		pp--;
+ 	}
++#endif
+ }
+ 
+ 
+@@ -70,6 +98,35 @@ void slopevlin(void *p, int i, void *slopaloffs, int cnt, int bx, int by)
+ 	bz = (int)asm3; bzinc = (asm1>>3);
+ 	slopalptr = (intptr_t *)slopaloffs;
+ 	pp = (unsigned char *)p;
++#ifdef SKINKMAX
++	{
++		// Skink Max: two pixels a pass, so one's reciprocal and loads
++		// overlap the other's (the same pixels)
++		const unsigned char *buf = gbuf;
++		const int sx = 32-glogx, lgy = glogy, sy = 32-glogy, inc = gpinc;
++		const int gx = globalx3, gy = globaly3;
++		for(;cnt>1;cnt-=2)
++		{
++			int i0 = krecip(bz>>6), i1 = krecip((int)((unsigned int)bz+(unsigned int)bzinc)>>6);
++			unsigned int u0 = bx+gx*i0, v0 = by+gy*i0;
++			unsigned int u1 = bx+gx*i1, v1 = by+gy*i1;
++			unsigned char t0 = buf[((u0>>sx)<<lgy)+(v0>>sy)];
++			unsigned char t1 = buf[((u1>>sx)<<lgy)+(v1>>sy)];
++			bz = (int)((unsigned int)bz+((unsigned int)bzinc<<1));
++			pp[0] = *(unsigned char *)(slopalptr[0]+t0);
++			pp[inc] = *(unsigned char *)(slopalptr[-1]+t1);
++			slopalptr -= 2;
++			pp += inc<<1;
++		}
++		if (cnt > 0)
++		{
++			i = krecip(bz>>6);
++			u = bx+gx*i;
++			v = by+gy*i;
++			*pp = *(unsigned char *)(slopalptr[0]+buf[((u>>sx)<<lgy)+(v>>sy)]);
++		}
++	}
++#else
+ 	for(;cnt>0;cnt--)
+ 	{
+ 		i = krecip(bz>>6); bz += bzinc;
+@@ -79,6 +136,7 @@ void slopevlin(void *p, int i, void *slopaloffs, int cnt, int bx, int by)
+ 		slopalptr--;
+ 		pp += gpinc;
+ 	}
++#endif
+ }
+ 
+ 
+@@ -91,12 +149,31 @@ void vlineasm1(int vinc, void *paloffs, int cnt, unsigned int vplc, void *bufplc
+ 	gbuf = (unsigned char *)bufplc;
+ 	gpal = (unsigned char *)paloffs;
+ 	pp = (unsigned char *)p;
++#ifdef SKINKMAX
++	{
++		// Skink Max: as hlineasm4, the coordinate in the top 32 bits of
++		// 64 and two pixels a pass (the same pixels)
++		const unsigned char *buf = gbuf, *pal = gpal;
++		const int sh = glogy+32, b = bpl;
++		uint64_t v = (uint64_t)vplc << 32, inc = (uint64_t)(unsigned int)vinc << 32;
++		for(;cnt>=1;cnt-=2)
++		{
++			unsigned char t0 = buf[v>>sh], t1 = buf[(v+inc)>>sh];
++			v += inc<<1;
++			pp[0] = pal[t0];
++			pp[b] = pal[t1];
++			pp += b<<1;
++		}
++		if (cnt == 0) *pp = pal[buf[v>>sh]];
++	}
++#else
+ 	for(;cnt>=0;cnt--)
+ 	{
+ 		*pp = gpal[gbuf[vplc>>glogy]];
+ 		pp += bpl;
+ 		vplc += vinc;
+ 	}
++#endif
+ }
+ 
+ void setupmvlineasm(int neglogy) { glogy = neglogy; }
+@@ -107,12 +184,30 @@ void mvlineasm1(int vinc, void *paloffs, int cnt, unsigned int vplc, void *bufpl
+ 	gbuf = (unsigned char *)bufplc;
+ 	gpal = (unsigned char *)paloffs;
+ 	pp = (unsigned char *)p;
++#ifdef SKINKMAX
++	{
++		// Skink Max: as vlineasm1, with 255 left out
++		const unsigned char *buf = gbuf, *pal = gpal;
++		const int sh = glogy+32, b = bpl;
++		uint64_t v = (uint64_t)vplc << 32, inc = (uint64_t)(unsigned int)vinc << 32;
++		for(;cnt>=1;cnt-=2)
++		{
++			unsigned char t0 = buf[v>>sh], t1 = buf[(v+inc)>>sh];
++			v += inc<<1;
++			if (t0 != 255) pp[0] = pal[t0];
++			if (t1 != 255) pp[b] = pal[t1];
++			pp += b<<1;
++		}
++		if (cnt == 0) { ch = buf[v>>sh]; if (ch != 255) *pp = pal[ch]; }
++	}
++#else
+ 	for(;cnt>=0;cnt--)
+ 	{
+ 		ch = gbuf[vplc>>glogy]; if (ch != 255) *pp = gpal[ch];
+ 		pp += bpl;
+ 		vplc += vinc;
+ 	}
++#endif
+ }
+ 
+ void setuptvlineasm(int neglogy) { glogy = neglogy; }
+@@ -236,6 +331,23 @@ void mspritevline(int bx, int by, int cnt, void *bufplc, void *p)
+ 
+ 	gbuf = (unsigned char *)bufplc;
+ 	pp = (unsigned char *)p;
++#ifdef SKINKMAX
++	{
++		// Skink Max: the globals in locals, which the stores to pp would
++		// otherwise make the compiler load again for every pixel
++		const unsigned char *buf = gbuf, *pal = gpal;
++		const int ysiz = glogy, bxinc = gbxinc, byinc = gbyinc, b = bpl;
++		unsigned int ubx = bx, uby = by;
++		for(;cnt>1;cnt--)
++		{
++			ch = buf[((int)ubx>>16)*ysiz+((int)uby>>16)];
++			if (ch != 255) *pp = pal[ch];
++			ubx += bxinc;
++			uby += byinc;
++			pp += b;
++		}
++	}
++#else
+ 	for(;cnt>1;cnt--)
+ 	{
+ 		ch = gbuf[(bx>>16)*glogy+(by>>16)];
+@@ -244,6 +356,7 @@ void mspritevline(int bx, int by, int cnt, void *bufplc, void *p)
+ 		by += gbyinc;
+ 		pp += bpl;
+ 	}
++#endif
+ }
+ 
+ void tsetupspritevline(void *paloffs, int bxinc, int byinc, int ysiz)
