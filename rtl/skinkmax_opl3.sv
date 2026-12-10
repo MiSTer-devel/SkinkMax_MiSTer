@@ -12,6 +12,12 @@
 //   +0x2  write: the address of a register in bank 1; read: 0xFF
 //   +0x3  write: data, as +0x1; read: 0xFF
 //
+// and one 64-bit register, read only, counting samples held at the ends of
+// 16 bits, from power-on, wrapping:
+//
+//   +0x8  [31:0] by the chip's own sum of its channels; [63:32] where its
+//         sample is added to the sound's (mix_cut, from skinkmax_soc)
+//
 // Every other access answers an error. The chip's timers and its IRQ are
 // there (the status register's bits, and the PLIC's source 8). No write
 // waits are needed: writes go into a FIFO of 64 and the bus holds a write
@@ -35,11 +41,13 @@ module skinkmax_opl3
 	output            irq,
 
 	output reg [15:0] left = 0,
-	output reg [15:0] right = 0
+	output reg [15:0] right = 0,
+	input             mix_cut    // left or right, summed with the sound, is held at an end
 );
 
 // The port an access is for: a single byte among the first four
 wire       port_ok = offset == 0 && (mask == 8'h01 || mask == 8'h02 || mask == 8'h04 || mask == 8'h08);
+wire       cuts_ok = offset == 8 && !write && mask == 8'hFF;
 wire [1:0] port    = mask[1] ? 2'd1 : mask[2] ? 2'd2 : mask[3] ? 2'd3 : 2'd0;
 wire [7:0] byte_in = wdata[8 * port +: 8];
 
@@ -52,7 +60,7 @@ assign busy = took || wr_full;
 
 wire       go    = sel && port_ok;
 wire [7:0] dout;
-wire       irq_n, sample_valid;
+wire       irq_n, sample_valid, chip_cut;
 wire signed [15:0] sample_l, sample_r;
 
 opl3 opl3
@@ -72,15 +80,21 @@ opl3 opl3
 	.sample_r(sample_r),
 	.led(),
 	.irq_n(irq_n),
-	.wr_full(wr_full)
+	.wr_full(wr_full),
+	.channel_clamped(chip_cut)
 );
 
 // dout is the port read the cycle before, so it's the answer now
-assign rdata = {8{dout}};
+reg  [31:0] chip_cuts = 0, mix_cuts = 0;
+reg  [63:0] cuts_read;
+reg         was_cuts = 0;
+assign rdata = was_cuts ? cuts_read : {8{dout}};
 
 always @(posedge clk) begin
-	took   <= sel;
-	rerror <= sel && !port_ok;
+	took      <= sel;
+	rerror    <= sel && !port_ok && !cuts_ok;
+	was_cuts  <= sel && cuts_ok;
+	cuts_read <= {mix_cuts, chip_cuts};
 end
 
 // ---- Into clk: a toggle for each sample; the sample holds 256 clk_opl
@@ -90,13 +104,20 @@ always @(posedge clk_opl) if (sample_valid) sample_toggle <= !sample_toggle;
 
 reg [2:0] toggle_sync = 0;
 reg [1:0] irq_sync = 2'b11;
+reg       new_sample = 0;    // left and right took a sample last cycle
 always @(posedge clk) begin
 	toggle_sync <= {toggle_sync[1:0], sample_toggle};
 	irq_sync    <= {irq_sync[0], irq_n};
+	new_sample  <= toggle_sync[2] != toggle_sync[1];
 	if (toggle_sync[2] != toggle_sync[1]) begin
 		left  <= sample_l;
 		right <= sample_r;
+		if (chip_cut)
+			chip_cuts <= chip_cuts + 1'd1;
 	end
+	// Once a sample, with the sound's sample of the moment
+	if (new_sample && mix_cut)
+		mix_cuts <= mix_cuts + 1'd1;
 	if (reset) begin
 		left  <= 0;
 		right <= 0;

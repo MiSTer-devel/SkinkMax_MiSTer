@@ -51,7 +51,8 @@ module channels
     input wire sample_clk_en,
     output logic sample_valid,
     output logic signed [DAC_OUTPUT_WIDTH-1:0] sample_l,
-    output logic signed [DAC_OUTPUT_WIDTH-1:0] sample_r
+    output logic signed [DAC_OUTPUT_WIDTH-1:0] sample_r,
+    output logic channel_clamped = 0 // Skink Max: this sample's clamp cut it, left or right
 );
     localparam CHANNEL_OUT_WIDTH = OP_OUT_WIDTH + 2;
 
@@ -361,6 +362,12 @@ module channels
      */
     always_ff @(posedge clk)
         if (signals.latch_channels) begin
+            // Skink Max: whether the clamp cut this sample
+            channel_clamped <= self.channel_l_acc_pre_clamp > 2**(SAMPLE_WIDTH - 1) - 1
+                            || self.channel_l_acc_pre_clamp < -2**(SAMPLE_WIDTH - 1)
+                            || self.channel_r_acc_pre_clamp > 2**(SAMPLE_WIDTH - 1) - 1
+                            || self.channel_r_acc_pre_clamp < -2**(SAMPLE_WIDTH - 1);
+
             if (self.channel_l_acc_pre_clamp > 2**(SAMPLE_WIDTH - 1) - 1)
                 channel_l <= 2**(SAMPLE_WIDTH - 1) - 1;
             else if (self.channel_l_acc_pre_clamp < -2**(SAMPLE_WIDTH - 1))

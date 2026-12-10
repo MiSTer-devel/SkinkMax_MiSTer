@@ -59,7 +59,8 @@ module opl3
     output logic signed [DAC_OUTPUT_WIDTH-1:0] sample_r,
     output logic [NUM_LEDS-1:0] led,
     output logic irq_n,
-    output logic wr_full // Skink Max: clk_host's, a write now would be lost
+    output logic wr_full, // Skink Max: clk_host's, a write now would be lost
+    output logic channel_clamped // Skink Max: clk's, the clamp cut the sample now out
 );
     logic reset;
     logic sample_clk_en;

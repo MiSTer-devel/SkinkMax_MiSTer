@@ -567,6 +567,7 @@ skinkmax_input input_
 );
 
 wire [15:0] pcm_l, pcm_r, opl3_l, opl3_r;
+wire        mix_cut;    // the sum below is held at an end (counted in skinkmax_opl3)
 
 skinkmax_sound #(.CLK_HZ(CLK_HZ[31:0])) sound
 (
@@ -602,7 +603,8 @@ skinkmax_opl3 opl3
 	.busy(opl3_busy),
 	.irq(opl3_irq),
 	.left(opl3_l),
-	.right(opl3_r)
+	.right(opl3_r),
+	.mix_cut(mix_cut)
 );
 
 // The two summed, held at the ends of 16 bits
@@ -611,6 +613,7 @@ wire signed [16:0] mix_r = $signed(pcm_r) + $signed(opl3_r);
 function [15:0] clamp(input signed [16:0] s);
 	clamp = s[16] == s[15] ? s[15:0] : s[16] ? 16'h8000 : 16'h7FFF;
 endfunction
+assign mix_cut = mix_l[16] != mix_l[15] || mix_r[16] != mix_r[15];
 always @(posedge clk) begin
 	audio_l <= clamp(mix_l);
 	audio_r <= clamp(mix_r);

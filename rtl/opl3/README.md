@@ -18,3 +18,4 @@ Changed here, each marked "Skink Max" in the file:
   DOAB output and Nuked-OPL3's `OPL3_Generate`
   (https://github.com/nukeykt/Nuked-OPL3, `opl3.c`); upstream added A+C
   and B+D, so OPL2-mode channels, which go to all four, came out doubled.
+  Also `channel_clamped`, out through `opl3.sv`: the clamp cut the sample.
