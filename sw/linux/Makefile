@@ -5,9 +5,11 @@
 #                   card's FAT32 partition into the bottom of RAM
 #   make card       build/card.img, a whole card to write with any imaging
 #                   tool: SKINKMAX.BIN on FAT32 (256 MiB), and the root
-#                   filesystem on ext4 (1 GiB)
+#                   filesystem on ext4 (1 GiB), installed by apk from the
+#                   repository's packages
 #   make repo       build/repo, the package repository: riscv64/'s packages,
-#                   and its index, Packages.adb, signed with $(APK_KEY)
+#                   the system's (skinkmax needs them all) and the rest, and
+#                   its index, Packages.adb, signed with $(APK_KEY)
 #   make apk-key    $(APK_KEY), the key that signs them, once
 #   make publish    build/repo onto the repository's server ($(REPO_DEST))
 #   make musl       build/musl, the C library for the card's programs, laid
@@ -45,8 +47,9 @@
 #     shadow's useradd and the other tools for accounts and groups; sudo,
 #     for the wheel group. Vim (vi too) and nano; less; mandoc's man, with
 #     zlib, which it links. ALSA's library and utilities, and sbiload.
-#     apk-tools' apk, the package manager, on OpenSSL's libraries; its
-#     database starts empty, and build/repo has the packages it installs.
+#     apk-tools' apk, the package manager, on OpenSSL's libraries. Each of
+#     these is a package, and the root filesystem is what apk installs from
+#     them.
 #   musl, from the checkout in $(MUSL) (~/musl by default), built out of its
 #     tree; its compiler runtime is LLVM's compiler-rt builtins (no libgcc),
 #     built from the release matching Debian 12's clang-19
@@ -769,28 +772,322 @@ REPO := $(B)/repo/riscv64
 PACKAGES :=
 
 # A package from build/pkg/$(1), which build/pkg/$(1).stamp lays out as on
-# the card: $(1) its name, $(2) its version and release, $(3) what it is,
-# $(4) its licence, $(5) where it's from. Made as root (fakeroot), so its
-# files are root's
+# the card: $(1) its name, $(2) its version, $(3) its release, $(4) what it
+# is, $(5) its licence, $(6) where it's from, $(7) the packages it needs
+# that its ELF files don't show, $(8) more for mkpkg (its scripts, apk/,
+# and their triggers). What it provides and needs besides, its
+# shared libraries and theirs, tools/pkgdeps.sh works out from its ELF
+# files. Made as root (fakeroot), so its files are root's
+PKGDEPS := ../../tools/pkgdeps.sh
 define package
-$(REPO)/$(1)-$(2).apk: $(B)/pkg/$(1).stamp $(APK_HOST)
+$(REPO)/$(1)-$(2)-$(3).apk: $(B)/pkg/$(1).stamp $(APK_HOST) $(PKGDEPS)
 	@mkdir -p $(REPO)
+	READELF=llvm-readelf$(LLVM_SUFFIX) $(PKGDEPS) $(B)/pkg/$(1) $(2) > $(B)/pkg/$(1).deps
 	fakeroot $(APK_HOST) mkpkg --files $(B)/pkg/$(1) --output $$@ --sign-key $(APK_KEY) \
-		-I name:$(1) -I version:$(2) -I arch:riscv64 -I "description:$(3)" \
-		-I license:$(4) -I url:$(5)
-PACKAGES += $(REPO)/$(1)-$(2).apk
+		-I name:$(1) -I version:$(2)-$(3) -I arch:riscv64 -I "description:$(4)" \
+		-I "license:$(5)" $(if $(6),-I url:$(6)) -I "provides:$$$$(sed -n 1p $(B)/pkg/$(1).deps)" \
+		-I "depends:$$$$(sed -n 2p $(B)/pkg/$(1).deps) $(7)" $(8)
+PACKAGES += $(REPO)/$(1)-$(2)-$(3).apk
 endef
+
+# ---- The system's packages ----
+
+# The system is these packages, and the card's root filesystem is what apk
+# installs from them (root.stamp). Each is laid out in build/pkg as it was
+# copied onto the card before: programs stripped, manual pages with them.
+# A release (-rN) goes up whenever a package's files change, or the board's
+# apk upgrade won't see it.
+P := $(B)/pkg
+
+# skinkmax-base: the directories, with /bin, /sbin and /lib links to /usr's,
+# /var/run and /var/lock in /run; our files, root/ (rc.init, /etc), but for
+# /etc/apk's repositories and interactive, which are the card's own
+# settings, put there by root.stamp and never replaced by an upgrade; and
+# bootlog and pppfresh. apk keeps /etc's files that are on the card already
+# or changed there, putting a package's new one beside them as .apk-new
+ROOT_FILES := $(shell find root -type f)
+$(P)/skinkmax-base.stamp: $(ROOT_FILES) $(B)/bootlog $(B)/pppfresh
+	rm -rf $(P)/skinkmax-base
+	mkdir -p $(P)/skinkmax-base
+	cd $(P)/skinkmax-base && mkdir -p usr/bin usr/sbin usr/lib dev proc sys tmp run var/lib \
+			var/log root home boot mnt && \
+		ln -s usr/bin bin && ln -s usr/sbin sbin && ln -s usr/lib lib && \
+		ln -s ../run var/run && ln -s ../run/lock var/lock
+	cp -R root/. $(P)/skinkmax-base/
+	rm $(P)/skinkmax-base/etc/apk/repositories $(P)/skinkmax-base/etc/apk/interactive
+	cp $(B)/bootlog $(B)/pppfresh $(P)/skinkmax-base/usr/sbin/
+	chmod 600 $(P)/skinkmax-base/etc/shadow
+	chmod 700 $(P)/skinkmax-base/root
+	touch $@
+$(eval $(call package,skinkmax-base,1,r0,Skink Max's directories and settings,GPL-2.0-only,))
+
+# skinkmax-kernel: SKINKMAX.BIN, OpenSBI with the device tree and Linux, in
+# /boot, the card's FAT32 partition, which the boot loader loads it from
+$(P)/skinkmax-kernel.stamp: $(B)/SKINKMAX.BIN
+	rm -rf $(P)/skinkmax-kernel
+	mkdir -p $(P)/skinkmax-kernel/boot
+	cp $(B)/SKINKMAX.BIN $(P)/skinkmax-kernel/boot/
+	touch $@
+$(eval $(call package,skinkmax-kernel,$(KVER),r0,Linux with OpenSBI and the device tree,GPL-2.0-only AND BSD-2-Clause,https://www.kernel.org))
+
+# musl: the C library and the dynamic linker, a link to it
+MUSL_PKGVER = $(shell cat $(MUSL)/VERSION)_git$(shell git -C $(MUSL) log -1 --format=%cd --date=format:%Y%m%d)
+$(P)/musl.stamp: $(LIBC)
+	rm -rf $(P)/musl
+	mkdir -p $(P)/musl/usr/lib
+	cp $(LIBC) $(P)/musl/usr/lib/
+	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(P)/musl/usr/lib/
+	touch $@
+$(eval $(call package,musl,$(MUSL_PKGVER),r0,The C library,MIT,https://musl.libc.org))
+
+$(P)/sinit.stamp: $(B)/sinit/sinit
+	rm -rf $(P)/sinit
+	mkdir -p $(P)/sinit/usr/sbin
+	cp $(B)/sinit/sinit $(P)/sinit/usr/sbin/init
+	touch $@
+$(eval $(call package,sinit,1.1,r0,suckless's init,MIT,https://git.suckless.org/sinit))
+
+# sbase and ubase, with their manual pages. Where both have a command (dd,
+# mknod...), sbase's is the one, and ncurses's clear is, over ubase's: the
+# ubase package leaves those out, as the card had them before. sbase's
+# install copies by its list, proto, made once with the paths of the time,
+# so it's made again
+$(P)/sbase.stamp: $(B)/sbase/.built
+	rm -rf $(P)/sbase $(B)/sbase/proto
+	$(MAKE) -C $(B)/sbase install DESTDIR=$(P)/sbase PREFIX=/usr >/dev/null
+	touch $@
+$(eval $(call package,sbase,0_git20260525,r0,suckless's Unix tools,MIT,https://git.suckless.org/sbase))
+
+# ubase's su and passwd set-user-ID root, as every system has them: su for
+# anyone to become another user with that one's password, passwd for anyone
+# to change their own in /etc/shadow
+$(P)/ubase.stamp: $(B)/ubase/.built $(P)/sbase.stamp
+	rm -rf $(P)/ubase
+	$(MAKE) -C $(B)/ubase install DESTDIR=$(P)/ubase PREFIX=/usr >/dev/null
+	cd $(P)/sbase && find . ! -type d | while read -r f; do rm -f $(P)/ubase/$$f; done
+	rm $(P)/ubase/usr/bin/clear $(P)/ubase/usr/share/man/man1/clear.1
+	chmod 4755 $(P)/ubase/usr/bin/su $(P)/ubase/usr/bin/passwd
+	touch $@
+$(eval $(call package,ubase,0_git20251230,r0,suckless's Linux tools,MIT,https://git.suckless.org/ubase))
+
+# dash, /bin/sh
+$(P)/dash.stamp: $(B)/dash-build/src/dash
+	rm -rf $(P)/dash
+	mkdir -p $(P)/dash/usr/bin
+	cp $(B)/dash-build/src/dash $(P)/dash/usr/bin/sh
+	touch $@
+$(eval $(call package,dash,0.5.13.6,r0,The Debian Almquist shell,BSD-3-Clause AND GPL-2.0-or-later,http://gondor.apana.org.au/~herbert/dash/))
+
+$(P)/bash.stamp: $(B)/bash-build/bash
+	rm -rf $(P)/bash
+	mkdir -p $(P)/bash/usr/bin $(P)/bash/usr/share/man/man1
+	cp $(B)/bash-build/bash $(P)/bash/usr/bin/
+	llvm-strip$(LLVM_SUFFIX) $(P)/bash/usr/bin/bash
+	cp $(B)/bash-$(BASH_VER)/doc/bash.1 $(P)/bash/usr/share/man/man1/
+	touch $@
+$(eval $(call package,bash,$(BASH_VER).$(words $(wildcard patches/bash/*.patch)),r0,The GNU Bourne Again shell,GPL-3.0-or-later,https://www.gnu.org/software/bash/))
+
+# ncurses: its libraries, the terminfo database and its programs (clear,
+# reset, tput...), but for ncursesw6-config, which is for building
+$(P)/ncurses.stamp: $(MR)/usr/lib/libncursesw.so
+	rm -rf $(P)/ncurses
+	mkdir -p $(P)/ncurses/usr/lib $(P)/ncurses/usr/bin $(P)/ncurses/usr/share
+	cd $(B)/ncurses-root/usr && cp -P lib/lib*.so.6* lib/terminfo $(P)/ncurses/usr/lib/ && \
+		cp -R share/. $(P)/ncurses/usr/share/ && \
+		cp -P $$(ls -d bin/* | grep -v config) $(P)/ncurses/usr/bin/
+	cd $(P)/ncurses/usr && llvm-strip$(LLVM_SUFFIX) --strip-unneeded \
+		$$(find lib -type f -name 'lib*.so.6.*') && \
+		llvm-strip$(LLVM_SUFFIX) $$(find bin -type f)
+	touch $@
+$(eval $(call package,ncurses,$(NCURSES_VER),r0,The curses and terminfo library,X11,https://invisible-island.net/ncurses/))
+
+$(P)/libedit.stamp: $(MR)/usr/lib/libedit.so
+	rm -rf $(P)/libedit
+	mkdir -p $(P)/libedit/usr/lib $(P)/libedit/usr/share
+	cd $(B)/libedit-root/usr && cp -P lib/libedit.so.* $(P)/libedit/usr/lib/ && \
+		cp -R share/. $(P)/libedit/usr/share/
+	llvm-strip$(LLVM_SUFFIX) --strip-unneeded $(P)/libedit/usr/lib/libedit.so.0.*
+	touch $@
+$(eval $(call package,libedit,$(subst -,.,$(LIBEDIT_VER)),r0,The line editor library,BSD-3-Clause,https://thrysoee.dk/editline/))
+
+$(P)/zlib.stamp: $(MR)/usr/lib/libz.so
+	rm -rf $(P)/zlib
+	mkdir -p $(P)/zlib/usr/lib
+	cp -P $(B)/zlib-root/usr/lib/libz.so.* $(P)/zlib/usr/lib/
+	llvm-strip$(LLVM_SUFFIX) --strip-unneeded $(P)/zlib/usr/lib/libz.so.$(ZLIB_VER)
+	touch $@
+$(eval $(call package,zlib,$(ZLIB_VER),r0,The compression library,Zlib,https://zlib.net))
+
+$(P)/openssl.stamp: $(MR)/usr/lib/libcrypto.so
+	rm -rf $(P)/openssl
+	mkdir -p $(P)/openssl/usr/lib
+	cp $(B)/openssl-root/usr/lib/libcrypto.so.3 $(B)/openssl-root/usr/lib/libssl.so.3 $(P)/openssl/usr/lib/
+	llvm-strip$(LLVM_SUFFIX) --strip-unneeded $(P)/openssl/usr/lib/libcrypto.so.3 $(P)/openssl/usr/lib/libssl.so.3
+	touch $@
+$(eval $(call package,openssl,$(OPENSSL_VER),r0,OpenSSL's libraries,Apache-2.0,https://www.openssl.org))
+
+# apk; its trusted key is skinkmax-base's
+$(P)/apk-tools.stamp: $(B)/apk-root/usr/bin/apk
+	rm -rf $(P)/apk-tools
+	mkdir -p $(P)/apk-tools/usr/bin
+	cp $(B)/apk-root/usr/bin/apk $(P)/apk-tools/usr/bin/
+	llvm-strip$(LLVM_SUFFIX) $(P)/apk-tools/usr/bin/apk
+	touch $@
+$(eval $(call package,apk-tools,$(APK_VER),r0,Alpine's package manager,GPL-2.0-only,https://gitlab.alpinelinux.org/alpine/apk-tools))
+
+$(P)/iputils.stamp: $(B)/iputils-root/usr/bin/ping
+	rm -rf $(P)/iputils
+	mkdir -p $(P)/iputils
+	cp -R $(B)/iputils-root/usr $(P)/iputils/
+	cd $(P)/iputils/usr/bin && llvm-strip$(LLVM_SUFFIX) ping tracepath arping
+	touch $@
+$(eval $(call package,iputils,$(IPUTILS_VER),r0,ping and tracepath and arping,BSD-3-Clause AND GPL-2.0-or-later,https://github.com/iputils/iputils))
+
+$(P)/iproute2.stamp: $(B)/iproute2-root/sbin/ip
+	rm -rf $(P)/iproute2
+	mkdir -p $(P)/iproute2/usr/sbin $(P)/iproute2/usr/share
+	cp $(B)/iproute2-root/sbin/* $(P)/iproute2/usr/sbin/
+	cp -R $(B)/iproute2-root/usr/share/iproute2 $(B)/iproute2-root/usr/share/man $(P)/iproute2/usr/share/
+	llvm-strip$(LLVM_SUFFIX) $(P)/iproute2/usr/sbin/ip $(P)/iproute2/usr/sbin/ss
+	touch $@
+$(eval $(call package,iproute2,$(IPROUTE2_VER),r0,ip and ss,GPL-2.0-or-later,https://wiki.linuxfoundation.org/networking/iproute2))
+
+$(P)/openssh.stamp: $(B)/openssh-root/usr/sbin/sshd
+	rm -rf $(P)/openssh
+	mkdir -p $(P)/openssh
+	cp -R $(B)/openssh-root/. $(P)/openssh/
+	cd $(P)/openssh/usr && llvm-strip$(LLVM_SUFFIX) sbin/sshd lib/ssh/* \
+		$(addprefix bin/,ssh scp sftp ssh-add ssh-agent ssh-keygen ssh-keyscan)
+	touch $@
+$(eval $(call package,openssh,$(subst p,_p,$(OPENSSH_VER)),r0,OpenSSH's server and client,SSH-OpenSSH,https://www.openssh.com))
+
+$(P)/shadow.stamp: $(B)/shadow-root/usr/sbin/useradd
+	rm -rf $(P)/shadow
+	mkdir -p $(P)/shadow/usr/sbin $(P)/shadow/etc
+	cd $(B)/shadow-root && cp $(addprefix usr/sbin/,$(SHADOW_TOOLS)) $(P)/shadow/usr/sbin/ && \
+		cp etc/login.defs $(P)/shadow/etc/
+	llvm-strip$(LLVM_SUFFIX) $(addprefix $(P)/shadow/usr/sbin/,$(SHADOW_TOOLS))
+	touch $@
+$(eval $(call package,shadow,$(SHADOW_VER),r0,Tools for accounts and groups,BSD-3-Clause,https://github.com/shadow-maint/shadow))
+
+# sudo, set-user-ID root; its stock sudoers, with the line letting the wheel
+# group's members run anything (with their own password) turned on
+$(P)/sudo.stamp: $(B)/sudo-root/usr/bin/sudo
+	rm -rf $(P)/sudo
+	mkdir -p $(P)/sudo/usr/bin $(P)/sudo/usr/sbin $(P)/sudo/etc/sudoers.d \
+		$(P)/sudo/usr/share/man/man5 $(P)/sudo/usr/share/man/man8
+	cd $(B)/sudo-root && cp -P usr/bin/sudo usr/bin/sudoedit $(P)/sudo/usr/bin/ && \
+		cp usr/sbin/visudo $(P)/sudo/usr/sbin/ && cp etc/sudo.conf $(P)/sudo/etc/ && \
+		cp usr/share/man/man8/sudo.8 usr/share/man/man8/sudoedit.8 usr/share/man/man8/visudo.8 \
+			$(P)/sudo/usr/share/man/man8/ && \
+		cp usr/share/man/man5/sudoers.5 usr/share/man/man5/sudo.conf.5 \
+			usr/share/man/man5/sudoers_timestamp.5 $(P)/sudo/usr/share/man/man5/
+	sed 's/^# %wheel ALL=(ALL:ALL) ALL$$/%wheel ALL=(ALL:ALL) ALL/' $(B)/sudo-root/etc/sudoers \
+		> $(P)/sudo/etc/sudoers
+	grep -qx '%wheel ALL=(ALL:ALL) ALL' $(P)/sudo/etc/sudoers
+	llvm-strip$(LLVM_SUFFIX) $(P)/sudo/usr/bin/sudo $(P)/sudo/usr/sbin/visudo
+	chmod 4755 $(P)/sudo/usr/bin/sudo
+	chmod 440 $(P)/sudo/etc/sudoers
+	touch $@
+$(eval $(call package,sudo,$(subst p,_p,$(SUDO_VER)),r0,Run commands as another user,ISC,https://www.sudo.ws))
+
+# Vim, and vi its other name, as Debian's alternatives make it
+$(P)/vim.stamp: $(B)/vim-root/usr/bin/vim
+	rm -rf $(P)/vim
+	mkdir -p $(P)/vim/usr/bin $(P)/vim/usr/share/man/man1
+	cp -R $(B)/vim-root/usr/bin/. $(P)/vim/usr/bin/
+	cp -R $(B)/vim-root/usr/share/vim $(P)/vim/usr/share/
+	cp $(B)/vim-root/usr/share/man/man1/*.1 $(P)/vim/usr/share/man/man1/
+	ln -sf vim $(P)/vim/usr/bin/vi
+	llvm-strip$(LLVM_SUFFIX) $(P)/vim/usr/bin/xxd
+	touch $@
+$(eval $(call package,vim,9.2.1501,r0,The Vim text editor,Vim,https://www.vim.org))
+
+# nano; its sample.nanorc as /etc/nanorc, as Debian has it, with its line
+# loading the syntax colouring for every kind of file turned on
+$(P)/nano.stamp: $(B)/nano-root/usr/bin/nano
+	rm -rf $(P)/nano
+	mkdir -p $(P)/nano/usr/share $(P)/nano/etc
+	cp -R $(B)/nano-root/usr/bin $(P)/nano/usr/
+	cp -R $(B)/nano-root/usr/share/nano $(B)/nano-root/usr/share/man $(P)/nano/usr/share/
+	sed 's|^# include /usr/share/nano/\*\.nanorc$$|include /usr/share/nano/*.nanorc|' \
+		$(B)/nano-build/doc/sample.nanorc > $(P)/nano/etc/nanorc
+	grep -qx 'include /usr/share/nano/\*\.nanorc' $(P)/nano/etc/nanorc
+	llvm-strip$(LLVM_SUFFIX) $(P)/nano/usr/bin/nano
+	touch $@
+$(eval $(call package,nano,$(NANO_VER),r0,The nano text editor,GPL-3.0-or-later,https://www.nano-editor.org))
+
+$(P)/less.stamp: $(B)/less-root/usr/bin/less
+	rm -rf $(P)/less
+	mkdir -p $(P)/less/usr
+	cp -R $(B)/less-root/usr/bin $(B)/less-root/usr/libexec $(B)/less-root/usr/share $(P)/less/usr/
+	llvm-strip$(LLVM_SUFFIX) $(P)/less/usr/bin/less $(P)/less/usr/libexec/lessecho
+	touch $@
+$(eval $(call package,less,$(LESS_VER),r0,The less pager,GPL-3.0-only OR BSD-2-Clause,https://www.greenwoodsoftware.com/less/))
+
+# mandoc, with apk/mandoc.trigger, which makes apropos and whatis's
+# database again whenever any package's manual pages come or go
+$(P)/mandoc.stamp: $(B)/mandoc-root/usr/bin/man apk/mandoc.trigger
+	rm -rf $(P)/mandoc
+	mkdir -p $(P)/mandoc
+	cp -a $(B)/mandoc-root/usr $(P)/mandoc/
+	touch $@
+$(eval $(call package,mandoc,$(MANDOC_VER),r1,man and the manual page formatter,ISC,https://mandoc.bsd.lv,,\
+	--trigger '/usr/share/man/man*' --script trigger:apk/mandoc.trigger))
+
+# pppd, with its licences; pppfresh, for the link to the MiSTer, is
+# skinkmax-base's
+$(P)/ppp.stamp: $(B)/ppp-build/pppd/pppd
+	rm -rf $(P)/ppp
+	mkdir -p $(P)/ppp/usr/sbin $(P)/ppp/usr/share/man/man8 $(P)/ppp/usr/share/doc/ppp
+	cp $(B)/ppp-build/pppd/pppd $(P)/ppp/usr/sbin/
+	cp $(B)/ppp/pppd/pppd.8 $(P)/ppp/usr/share/man/man8/
+	cp $(B)/ppp/LICENSE.BSD $(B)/ppp/LICENSE.GPL-2 $(P)/ppp/usr/share/doc/ppp/
+	touch $@
+$(eval $(call package,ppp,2.5.5,r0,The PPP daemon,BSD-3-Clause AND GPL-2.0-or-later,https://ppp.samba.org))
+
+# ALSA's library and its configuration
+$(P)/alsa-lib.stamp: $(MR)/usr/lib/libasound.so
+	rm -rf $(P)/alsa-lib
+	mkdir -p $(P)/alsa-lib/usr/lib $(P)/alsa-lib/usr/share
+	cp -P $(B)/alsa-lib-root/usr/lib/libasound.so.* $(P)/alsa-lib/usr/lib/
+	cp -R $(B)/alsa-lib-root/usr/share/alsa $(P)/alsa-lib/usr/share/
+	llvm-strip$(LLVM_SUFFIX) --strip-unneeded $(P)/alsa-lib/usr/lib/libasound.so.2.*
+	touch $@
+$(eval $(call package,alsa-lib,$(ALSA_LIB_VER),r0,ALSA's library,LGPL-2.1-or-later,https://www.alsa-project.org))
+
+# sbiload and its instruments
+$(P)/alsa-tools.stamp: $(B)/alsa-tools-root/usr/bin/sbiload
+	rm -rf $(P)/alsa-tools
+	mkdir -p $(P)/alsa-tools
+	cp -R $(B)/alsa-tools-root/usr $(P)/alsa-tools/
+	llvm-strip$(LLVM_SUFFIX) $(P)/alsa-tools/usr/bin/sbiload
+	touch $@
+$(eval $(call package,alsa-tools,$(ALSA_TOOLS_VER),r0,sbiload,GPL-2.0-or-later,https://www.alsa-project.org))
 
 # ALSA's utilities, as the card has them: no udev rule (there's no udev),
 # the programs stripped
-$(B)/pkg/alsa-utils.stamp: $(B)/alsa-utils-root/usr/bin/aplay
-	rm -rf $(B)/pkg/alsa-utils
-	mkdir -p $(B)/pkg/alsa-utils/usr
+$(P)/alsa-utils.stamp: $(B)/alsa-utils-root/usr/bin/aplay
+	rm -rf $(P)/alsa-utils
+	mkdir -p $(P)/alsa-utils/usr
 	cp -R $(B)/alsa-utils-root/usr/bin $(B)/alsa-utils-root/usr/sbin $(B)/alsa-utils-root/usr/share \
-		$(B)/pkg/alsa-utils/usr/
-	cd $(B)/pkg/alsa-utils/usr && llvm-strip$(LLVM_SUFFIX) $$(find bin sbin -type f ! -name '*.sh')
+		$(P)/alsa-utils/usr/
+	cd $(P)/alsa-utils/usr && llvm-strip$(LLVM_SUFFIX) $$(find bin sbin -type f ! -name '*.sh')
 	touch $@
-$(eval $(call package,alsa-utils,$(ALSA_UTILS_VER)-r0,ALSA's utilities,GPL-2.0-or-later,https://www.alsa-project.org))
+$(eval $(call package,alsa-utils,$(ALSA_UTILS_VER),r1,ALSA's utilities,GPL-2.0-or-later,https://www.alsa-project.org))
+
+# skinkmax: the system, as a package that needs all of the above; apk
+# upgrade brings all of them up to date
+SYSTEM := skinkmax-base skinkmax-kernel musl sinit sbase ubase dash bash ncurses libedit zlib \
+	openssl apk-tools iputils iproute2 openssh shadow sudo vim nano less mandoc ppp \
+	alsa-lib alsa-tools alsa-utils
+$(P)/skinkmax.stamp:
+	rm -rf $(P)/skinkmax
+	mkdir -p $(P)/skinkmax
+	touch $@
+$(eval $(call package,skinkmax,1,r1,Skink Max's system,GPL-2.0-only,,$(SYSTEM)))
+
+# ---- Packages besides ----
 
 # fbDOOM, Doom on the framebuffer, cut down from Chocolate Doom: on a clean
 # checkout of its commit, Chocolate Doom 2.1.0's OPL library, midifile.c
@@ -819,7 +1116,7 @@ $(B)/pkg/fbdoom.stamp: $(B)/fbdoom/fbdoom/fbdoom
 	cp $(B)/fbdoom/fbdoom/fbdoom $(B)/pkg/fbdoom/usr/bin/
 	llvm-strip$(LLVM_SUFFIX) $(B)/pkg/fbdoom/usr/bin/fbdoom
 	touch $@
-$(eval $(call package,fbdoom,0_git20261021-r1,Doom on the framebuffer with its music on the OPL3,GPL-2.0-or-later,https://github.com/maximevince/fbDOOM))
+$(eval $(call package,fbdoom,0_git20261021,r2,Doom on the framebuffer with its music on the OPL3,GPL-2.0-or-later,https://github.com/maximevince/fbDOOM))
 
 # Lua: lua and luac, stripped, their manual pages, and the empty
 # directories its modules go in
@@ -831,7 +1128,7 @@ $(B)/pkg/lua.stamp: $(B)/lua-root/usr/bin/lua
 	cp $(B)/lua-root/usr/man/man1/lua.1 $(B)/lua-root/usr/man/man1/luac.1 $(B)/pkg/lua/usr/share/man/man1/
 	llvm-strip$(LLVM_SUFFIX) $(B)/pkg/lua/usr/bin/lua $(B)/pkg/lua/usr/bin/luac
 	touch $@
-$(eval $(call package,lua,$(LUA_VER)-r0,The Lua programming language,MIT,https://www.lua.org))
+$(eval $(call package,lua,$(LUA_VER),r1,The Lua programming language,MIT,https://www.lua.org))
 
 $(REPO)/Packages.adb: $(PACKAGES) $(APK_HOST)
 	$(APK_HOST) mkndx --allow-untrusted --output $@ --sign-key $(APK_KEY) $(PACKAGES)
@@ -854,119 +1151,22 @@ $(B)/pppfresh: pppfresh.c $(LIBC)
 $(B)/bootlog: bootlog.c $(LIBC)
 	$(UCC) -O2 -Wall $(ULDFLAGS) -s $< -o $@
 
-ROOT_FILES := $(shell find root -type f)
-
-# The root filesystem's contents. /dev is devtmpfs, mounted by the kernel.
-# ubase's commands go in before sbase's, so sbase's win where both have
-# one; their manual pages in /usr/share/man, for a reader to come. sbase
-# is built for /usr too, where bc looks for its library.
-$(B)/root.stamp: $(B)/sinit/sinit $(B)/sbase/.built $(B)/ubase/.built $(B)/dash-build/src/dash \
-    $(B)/ppp-build/pppd/pppd $(B)/pppfresh $(B)/iputils-root/usr/bin/ping \
-    $(B)/iproute2-root/sbin/ip $(B)/openssh-root/usr/sbin/sshd $(B)/shadow-root/usr/sbin/useradd \
-    $(B)/sudo-root/usr/bin/sudo $(B)/vim-root/usr/bin/vim $(B)/nano-root/usr/bin/nano \
-    $(B)/less-root/usr/bin/less $(B)/mandoc-root/usr/bin/man $(B)/bash-build/bash \
-    $(B)/alsa-utils-root/usr/bin/aplay $(B)/alsa-tools-root/usr/bin/sbiload \
-    $(B)/apk-root/usr/bin/apk $(APK_HOST) $(B)/bootlog $(LIBC) $(ROOT_FILES)
-	rm -rf $(B)/root
-	mkdir -p $(B)/root
-	cd $(B)/root && mkdir -p usr/bin usr/sbin usr/lib usr/share/man/man8 dev proc sys \
-			tmp run var/lib var/log root home boot mnt && \
-		ln -s usr/bin bin && ln -s usr/sbin sbin && ln -s usr/lib lib && \
-		ln -s ../run var/run && ln -s ../run/lock var/lock
-	cp -R root/. $(B)/root/
-	$(MAKE) -C $(B)/ubase install DESTDIR=$(B)/root PREFIX=/usr >/dev/null
-	$(MAKE) -C $(B)/sbase install DESTDIR=$(B)/root PREFIX=/usr >/dev/null
-	cp $(B)/sinit/sinit $(B)/root/usr/sbin/init
-	cp $(B)/dash-build/src/dash $(B)/root/usr/bin/sh
-	cp $(B)/bash-build/bash $(B)/root/usr/bin/bash
-	llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/bash
-	mkdir -p $(B)/root/usr/share/man/man1
-	cp $(B)/bash-$(BASH_VER)/doc/bash.1 $(B)/root/usr/share/man/man1/
-	cp $(B)/bootlog $(B)/root/usr/sbin/bootlog
-	cp $(B)/ppp-build/pppd/pppd $(B)/pppfresh $(B)/root/usr/sbin/
-	cp $(B)/ppp/pppd/pppd.8 $(B)/root/usr/share/man/man8/
-	mkdir -p $(B)/root/usr/share/doc/ppp
-	cp $(B)/ppp/LICENSE.BSD $(B)/ppp/LICENSE.GPL-2 $(B)/root/usr/share/doc/ppp/
-	cd $(B)/ncurses-root/usr && cp -P lib/lib*.so.6* lib/terminfo $(B)/root/usr/lib/ && \
-		cp -R share/. $(B)/root/usr/share/ && \
-		cp -P $$(ls -d bin/* | grep -v config) $(B)/root/usr/bin/
-	cd $(B)/libedit-root/usr && cp -P lib/libedit.so.* $(B)/root/usr/lib/ && \
-		cp -R share/. $(B)/root/usr/share/
-	llvm-strip$(LLVM_SUFFIX) --strip-unneeded $(B)/root/usr/lib/libncursesw.so.6.* \
-		$(B)/root/usr/lib/libformw.so.6.* $(B)/root/usr/lib/libmenuw.so.6.* \
-		$(B)/root/usr/lib/libpanelw.so.6.* $(B)/root/usr/lib/libedit.so.0.*
-	cd $(B)/ncurses-root/usr/bin && for f in $$(ls | grep -v config); do \
-		[ -L $$f ] || llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/$$f; done
-	cp -R $(B)/iputils-root/usr/. $(B)/root/usr/
-	cp $(B)/iproute2-root/sbin/* $(B)/root/usr/sbin/
-	cp -R $(B)/iproute2-root/usr/share/iproute2 $(B)/iproute2-root/usr/share/man $(B)/root/usr/share/
-	cp -R $(B)/openssh-root/. $(B)/root/
-	llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/ping $(B)/root/usr/bin/tracepath $(B)/root/usr/bin/arping \
-		$(B)/root/usr/sbin/ip $(B)/root/usr/sbin/ss $(B)/root/usr/sbin/sshd $(B)/root/usr/lib/ssh/* \
-		$(addprefix $(B)/root/usr/bin/,ssh scp sftp ssh-add ssh-agent ssh-keygen ssh-keyscan)
-	cd $(B)/shadow-root && cp $(addprefix usr/sbin/,$(SHADOW_TOOLS)) $(B)/root/usr/sbin/ && \
-		cp etc/login.defs $(B)/root/etc/
-	llvm-strip$(LLVM_SUFFIX) $(addprefix $(B)/root/usr/sbin/,$(SHADOW_TOOLS))
-	@# sudo, set-user-ID root; its stock sudoers, with the line letting the
-	@# wheel group's members run anything (with their own password) turned on
-	cd $(B)/sudo-root && cp -P usr/bin/sudo usr/bin/sudoedit $(B)/root/usr/bin/ && \
-		cp usr/sbin/visudo $(B)/root/usr/sbin/ && cp etc/sudo.conf $(B)/root/etc/ && \
-		cp usr/share/man/man8/sudo.8 usr/share/man/man8/sudoedit.8 usr/share/man/man8/visudo.8 \
-			$(B)/root/usr/share/man/man8/ && \
-		cp usr/share/man/man5/sudoers.5 usr/share/man/man5/sudo.conf.5 \
-			usr/share/man/man5/sudoers_timestamp.5 $(B)/root/usr/share/man/man5/
-	sed 's/^# %wheel ALL=(ALL:ALL) ALL$$/%wheel ALL=(ALL:ALL) ALL/' $(B)/sudo-root/etc/sudoers \
-		> $(B)/root/etc/sudoers
-	grep -qx '%wheel ALL=(ALL:ALL) ALL' $(B)/root/etc/sudoers
-	mkdir -p $(B)/root/etc/sudoers.d
-	llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/sudo $(B)/root/usr/sbin/visudo
-	chmod 4755 $(B)/root/usr/bin/sudo
-	chmod 440 $(B)/root/etc/sudoers
-	@# Vim, and vi its other name, as Debian's alternatives make it; nano,
-	@# less and mandoc; zlib's library, which mandoc uses
-	cp -R $(B)/vim-root/usr/bin/. $(B)/root/usr/bin/
-	cp -R $(B)/vim-root/usr/share/vim $(B)/root/usr/share/
-	cp $(B)/vim-root/usr/share/man/man1/*.1 $(B)/root/usr/share/man/man1/
-	ln -sf vim $(B)/root/usr/bin/vi
-	cp -R $(B)/nano-root/usr/bin/. $(B)/root/usr/bin/
-	cp -R $(B)/nano-root/usr/share/nano $(B)/nano-root/usr/share/man $(B)/root/usr/share/
-	@# nano's sample.nanorc as /etc/nanorc, as Debian has it, with its line
-	@# loading the syntax colouring for every kind of file turned on
-	sed 's|^# include /usr/share/nano/\*\.nanorc$$|include /usr/share/nano/*.nanorc|' \
-		$(B)/nano-build/doc/sample.nanorc > $(B)/root/etc/nanorc
-	grep -qx 'include /usr/share/nano/\*\.nanorc' $(B)/root/etc/nanorc
-	cp -R $(B)/less-root/usr/bin $(B)/less-root/usr/libexec $(B)/less-root/usr/share $(B)/root/usr/
-	cp -a $(B)/mandoc-root/usr/. $(B)/root/usr/
-	cp -P $(B)/zlib-root/usr/lib/libz.so.* $(B)/root/usr/lib/
-	llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/nano $(B)/root/usr/bin/less $(B)/root/usr/libexec/lessecho \
-		$(B)/root/usr/bin/xxd
-	llvm-strip$(LLVM_SUFFIX) --strip-unneeded $(B)/root/usr/lib/libz.so.$(ZLIB_VER)
-	@# ALSA: its library and configuration; the utilities, less the udev
-	@# rule (there's no udev); sbiload and its instruments
-	cp -P $(B)/alsa-lib-root/usr/lib/libasound.so.* $(B)/root/usr/lib/
-	cp -R $(B)/alsa-lib-root/usr/share/alsa $(B)/root/usr/share/
-	llvm-strip$(LLVM_SUFFIX) --strip-unneeded $(B)/root/usr/lib/libasound.so.2.*
-	cp -R $(B)/alsa-utils-root/usr/bin $(B)/alsa-utils-root/usr/sbin $(B)/alsa-utils-root/usr/share \
-		$(B)/root/usr/
-	cp -R $(B)/alsa-tools-root/usr/. $(B)/root/usr/
-	cd $(B)/alsa-utils-root/usr && llvm-strip$(LLVM_SUFFIX) $$(find bin sbin -type f ! -name '*.sh' \
-		| sed 's|^|$(B)/root/usr/|') $(B)/root/usr/bin/sbiload
-	@# apk, and OpenSSL's libraries, which it links; its trusted key is in
-	@# root/etc/apk/keys. Its database, of nothing installed yet, made by
-	@# this machine's apk as root (fakeroot), as the card's would make it
-	cp $(B)/apk-root/usr/bin/apk $(B)/root/usr/bin/
-	cp $(B)/openssl-root/usr/lib/libcrypto.so.3 $(B)/openssl-root/usr/lib/libssl.so.3 $(B)/root/usr/lib/
-	llvm-strip$(LLVM_SUFFIX) $(B)/root/usr/bin/apk
-	llvm-strip$(LLVM_SUFFIX) --strip-unneeded $(B)/root/usr/lib/libcrypto.so.3 $(B)/root/usr/lib/libssl.so.3
-	fakeroot $(APK_HOST) --root $(B)/root --arch riscv64 --initdb add >/dev/null
-	cp $(LIBC) $(B)/root/usr/lib/
-	cp -P $(MR)/lib/ld-musl-riscv64.so.1 $(B)/root/usr/lib/
-	@# ubase's su and passwd, set-user-ID root, as every system has them:
-	@# su for anyone to become another user with that one's password,
-	@# passwd for anyone to change their own in /etc/shadow
-	chmod 4755 $(B)/root/usr/bin/su $(B)/root/usr/bin/passwd
-	chmod 600 $(B)/root/etc/shadow
-	chmod 700 $(B)/root/root
+# The root filesystem: skinkmax, the system, installed by this machine's
+# apk as root (fakeroot) from build/repo, checked against root/'s key, as
+# the card's apk would install it, but for the packages' scripts, which
+# are Skink Max's programs (mandoc's trigger makes its database at the
+# card's first install); then the card's own settings for apk,
+# root/etc/apk's repositories and interactive. SKINKMAX.BIN goes from its
+# /boot to build/boot, for the card's FAT32 partition, which is /boot on
+# the card. /dev is devtmpfs, mounted by the kernel.
+$(B)/root.stamp: $(REPO)/Packages.adb root/etc/apk/repositories root/etc/apk/interactive
+	rm -rf $(B)/root $(B)/boot
+	fakeroot $(APK_HOST) --root $(B)/root --arch riscv64 --initdb \
+		--keys-dir $(CURDIR)/root/etc/apk/keys --repository $(REPO)/Packages.adb --no-scripts \
+		add skinkmax >/dev/null
+	cp root/etc/apk/repositories root/etc/apk/interactive $(B)/root/etc/apk/
+	mkdir -p $(B)/boot
+	mv $(B)/root/boot/SKINKMAX.BIN $(B)/boot/
 	touch $@
 
 # ---- The kernel ----
@@ -1103,7 +1303,7 @@ clean:
 
 card: $(B)/card.img
 
-$(B)/card.img: $(B)/SKINKMAX.BIN $(B)/root.stamp ../../tools/mkcard.sh
-	../../tools/mkcard.sh $@ 256 $(B)/SKINKMAX.BIN 1024 $(B)/root
+$(B)/card.img: $(B)/root.stamp ../../tools/mkcard.sh
+	../../tools/mkcard.sh $@ 256 $(B)/boot/SKINKMAX.BIN 1024 $(B)/root
 
 .PHONY: all card clean musl repo apk-key publish
