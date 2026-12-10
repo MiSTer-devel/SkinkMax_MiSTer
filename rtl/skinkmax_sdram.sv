@@ -173,9 +173,13 @@ wire        in_rw = (op == OP_FB || op == OP_CPU) && rw_wait == 0 && rw_left != 
 wire        last  = rw_left == 7'd1;
 
 // Read data: which READs are coming back, CAP edges after they reach the
-// pins (CAP + 1 after they're worked out)
-reg  [CAP+1:0] rv = 0, rfb = 0;
+// pins (CAP + 1 after they're worked out), and a word's way to its user:
+// the pins' input registers, then dq_f, then fb_data or rsp_data. fb_data
+// and rsp_data sit by their users, across the chip, too far for one hop at
+// this clock, so dq_f is a stop on the way
+reg  [CAP+2:0] rv = 0, rfb = 0;
 reg   [15:0] dq_r = 0;     // in the pins' input registers
+reg   [15:0] dq_f = 0;     // dq_r, an edge later, in the fabric
 reg    [1:0] rwords = 0;
 
 always @(posedge clk) begin
@@ -282,13 +286,14 @@ always @(posedge clk) begin
 
 	// ---- Words read, CAP edges after their READs reach the pins ----
 	dq_r <= sd_dq_i;
-	rv   <= {rv[CAP:0], in_rw && !wr};
-	rfb  <= {rfb[CAP:0], op == OP_FB};
-	fb_dvalid <= rv[CAP+1] && rfb[CAP+1];
-	fb_data   <= dq_r;
+	dq_f <= dq_r;
+	rv   <= {rv[CAP+1:0], in_rw && !wr};
+	rfb  <= {rfb[CAP+1:0], op == OP_FB};
+	fb_dvalid <= rv[CAP+2] && rfb[CAP+2];
+	fb_data   <= dq_f;
 	rsp_push  <= 0;
-	if (rv[CAP+1] && !rfb[CAP+1]) begin
-		rsp_data <= {dq_r, rsp_data[63:16]};
+	if (rv[CAP+2] && !rfb[CAP+2]) begin
+		rsp_data <= {dq_f, rsp_data[63:16]};
 		rwords   <= rwords + 1'd1;
 		rsp_push <= rwords == 2'd3;
 	end
