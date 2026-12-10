@@ -839,7 +839,7 @@ $(P)/skinkmax-base.stamp: $(ROOT_FILES) $(B)/bootlog $(B)/pppfresh apk/skinkmax-
 	cp $(B)/bootlog $(B)/pppfresh $(P)/skinkmax-base/usr/sbin/
 	chmod 700 $(P)/skinkmax-base/root
 	touch $@
-$(eval $(call package,skinkmax-base,1,r4,Skink Max's directories and settings,GPL-2.0-only,,shadow,\
+$(eval $(call package,skinkmax-base,1,r5,Skink Max's directories and settings,GPL-2.0-only,,shadow,\
 	--script post-upgrade:apk/skinkmax-base.post-upgrade))
 
 # skinkmax-kernel: SKINKMAX.BIN, OpenSBI with the device tree and Linux, in
