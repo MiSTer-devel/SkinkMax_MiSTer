@@ -1,0 +1,9 @@
+#!/bin/sh
+# skinkmax-base's, after an upgrade: /etc/group is the card's own, which no
+# upgrade touches, so a group the system's files need that the card lacks
+# (one rc.init gives devices to, say) is added from the package's list,
+# /usr/share/skinkmax/group, with its number. Members are left to the
+# card's admin.
+while IFS=: read -r name x gid members; do
+	grep -q "^$name:" /etc/group || groupadd -g "$gid" "$name"
+done < /usr/share/skinkmax/group

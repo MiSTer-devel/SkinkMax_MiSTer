@@ -817,12 +817,15 @@ P := $(B)/pkg
 
 # skinkmax-base: the directories, with /bin, /sbin and /lib links to /usr's,
 # /var/run and /var/lock in /run; our files, root/ (rc.init, /etc), but for
-# /etc/apk's repositories and interactive, which are the card's own
-# settings, put there by root.stamp and never replaced by an upgrade; and
-# bootlog and pppfresh. apk keeps /etc's files that are on the card already
-# or changed there, putting a package's new one beside them as .apk-new
+# those that are the card's own, put there by root.stamp and never touched
+# by an upgrade: /etc/apk's repositories and interactive, and the accounts,
+# /etc/passwd, shadow and group (CARD_FILES). The groups the system's
+# files need (video, audio, input...) go in /usr/share/skinkmax/group, and
+# after an upgrade apk/skinkmax-base.post-upgrade adds those the card
+# lacks (with shadow's groupadd). And bootlog and pppfresh.
+CARD_FILES := etc/apk/repositories etc/apk/interactive etc/passwd etc/shadow etc/group
 ROOT_FILES := $(shell find root -type f)
-$(P)/skinkmax-base.stamp: $(ROOT_FILES) $(B)/bootlog $(B)/pppfresh
+$(P)/skinkmax-base.stamp: $(ROOT_FILES) $(B)/bootlog $(B)/pppfresh apk/skinkmax-base.post-upgrade
 	rm -rf $(P)/skinkmax-base
 	mkdir -p $(P)/skinkmax-base
 	cd $(P)/skinkmax-base && mkdir -p usr/bin usr/sbin usr/lib dev proc sys tmp run var/lib \
@@ -830,12 +833,14 @@ $(P)/skinkmax-base.stamp: $(ROOT_FILES) $(B)/bootlog $(B)/pppfresh
 		ln -s usr/bin bin && ln -s usr/sbin sbin && ln -s usr/lib lib && \
 		ln -s ../run var/run && ln -s ../run/lock var/lock
 	cp -R root/. $(P)/skinkmax-base/
-	rm $(P)/skinkmax-base/etc/apk/repositories $(P)/skinkmax-base/etc/apk/interactive
+	mkdir -p $(P)/skinkmax-base/usr/share/skinkmax
+	cp root/etc/group $(P)/skinkmax-base/usr/share/skinkmax/
+	rm $(addprefix $(P)/skinkmax-base/,$(CARD_FILES))
 	cp $(B)/bootlog $(B)/pppfresh $(P)/skinkmax-base/usr/sbin/
-	chmod 600 $(P)/skinkmax-base/etc/shadow
 	chmod 700 $(P)/skinkmax-base/root
 	touch $@
-$(eval $(call package,skinkmax-base,1,r3,Skink Max's directories and settings,GPL-2.0-only,))
+$(eval $(call package,skinkmax-base,1,r4,Skink Max's directories and settings,GPL-2.0-only,,shadow,\
+	--script post-upgrade:apk/skinkmax-base.post-upgrade))
 
 # skinkmax-kernel: SKINKMAX.BIN, OpenSBI with the device tree and Linux, in
 # /boot, the card's FAT32 partition, which the boot loader loads it from
@@ -1182,16 +1187,18 @@ $(B)/bootlog: bootlog.c $(LIBC)
 # apk as root (fakeroot) from build/repo, checked against root/'s key, as
 # the card's apk would install it, but for the packages' scripts, which
 # are Skink Max's programs (mandoc's trigger makes its database at the
-# card's first install); then the card's own settings for apk,
-# root/etc/apk's repositories and interactive. SKINKMAX.BIN goes from its
-# /boot to build/boot, for the card's FAT32 partition, which is /boot on
-# the card. /dev is devtmpfs, mounted by the kernel.
-$(B)/root.stamp: $(REPO)/Packages.adb root/etc/apk/repositories root/etc/apk/interactive
+# card's first install); then the card's own files (CARD_FILES): its
+# settings for apk and its accounts, /etc/shadow root's alone.
+# SKINKMAX.BIN goes from its /boot to build/boot, for the card's FAT32
+# partition, which is /boot on the card. /dev is devtmpfs, mounted by the
+# kernel.
+$(B)/root.stamp: $(REPO)/Packages.adb $(addprefix root/,$(CARD_FILES))
 	rm -rf $(B)/root $(B)/boot
 	fakeroot $(APK_HOST) --root $(B)/root --arch riscv64 --initdb \
 		--keys-dir $(CURDIR)/root/etc/apk/keys --repository $(REPO)/Packages.adb --no-scripts \
 		add skinkmax >/dev/null
-	cp root/etc/apk/repositories root/etc/apk/interactive $(B)/root/etc/apk/
+	cd root && cp --parents $(CARD_FILES) $(B)/root/
+	chmod 600 $(B)/root/etc/shadow
 	mkdir -p $(B)/boot
 	mv $(B)/root/boot/SKINKMAX.BIN $(B)/boot/
 	touch $@
