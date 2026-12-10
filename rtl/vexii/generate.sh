@@ -10,14 +10,17 @@
 # DDR3 port, the cycle and instret counters, and Skink Max's address map as
 # the PMA regions
 # (RAM cached and executable; the CLINT, the PLIC, our devices and the
-# SDRAM, which holds the framebuffer, uncached).
+# SDRAM, which holds the framebuffer, uncached); and Zicbom, the cache-block
+# instructions Linux's DMA code cleans and invalidates RAM with around a
+# device's transfers. VexiiRiscv's cbo.flush only cleans (it doesn't drop
+# the line); Linux's streaming DMA uses clean and inval alone.
 set -e
 : "${VEXII:?set VEXII to a VexiiRiscv checkout}"
 OUT=$(cd "$(dirname "$0")" && pwd)
 cd "$VEXII"
 "${SBT:-sbt}" "runMain vexiiriscv.Generate \
   --xlen=64 --with-rvm --with-rva --with-rvf --with-rvd --with-rvc \
-  --with-supervisor --performance-counters=0 \
+  --with-supervisor --performance-counters=0 --with-rvZcbm \
   --with-fetch-l1 --fetch-l1-sets=64 --fetch-l1-ways=8 --fetch-l1-mem-data-width-min=64 \
   --with-lsu-l1 --lsu-l1-sets=64 --lsu-l1-ways=8 --lsu-l1-mem-data-width-min=64 \
   --with-btb --with-ras --with-gshare --regfile-async --allow-bypass-from=0 \
