@@ -5,11 +5,20 @@ to it, which does. Keys are mapped as Chocolate Doom 2.1.0 maps them;
 I_ShutdownConsole puts the terminal back, at exit. Backspace no longer
 quits. Fire is right Ctrl and use is the space bar, Doom's own keys.
 
+The mouse, from the first event device (/dev/input/event*) that moves
+on X and Y and has a left button, handled as Chocolate Doom 2.1.0
+handles SDL's: button changes posted as they come, a tic's movement
+summed into one event and accelerated past mouse_threshold, buttons
+numbered as SDL 1.2's less one (the wheel's up and down are 3 and 4).
+It's i_mouse_evdev.c, apart from i_input_tty.c, whose doomkeys.h
+names clash with <linux/input.h>'s; i_video.h declares usemouse and
+novert for it.
+
 diff --git a/fbdoom/i_input_tty.c b/fbdoom/i_input_tty.c
-index 95e1b60..a2f19e0 100644
+index 95e1b60..54b9052 100644
 --- a/fbdoom/i_input_tty.c
 +++ b/fbdoom/i_input_tty.c
-@@ -28,6 +28,10 @@
+@@ -28,11 +28,16 @@
  #include <sys/ioctl.h>
  #include <linux/keyboard.h>
  #include <linux/kd.h>
@@ -20,7 +29,13 @@ index 95e1b60..a2f19e0 100644
  
  #include "config.h"
  #include "deh_str.h"
-@@ -53,7 +57,9 @@ int vanilla_keyboard_mapping = 1;
+ #include "doomtype.h"
+ #include "doomkeys.h"
++#include "i_input_tty.h"
+ #include "i_joystick.h"
+ #include "i_system.h"
+ #include "i_swap.h"
+@@ -53,7 +58,9 @@ int vanilla_keyboard_mapping = 1;
  
  static int shiftdown = 0;
  
@@ -31,7 +46,7 @@ index 95e1b60..a2f19e0 100644
  static const char at_to_doom[] =
  {
      /* 0x00 */ 0x00,
-@@ -85,7 +91,7 @@ static const char at_to_doom[] =
+@@ -85,7 +92,7 @@ static const char at_to_doom[] =
      /* 0x1a */ '[',
      /* 0x1b */ ']',
      /* 0x1c */ KEY_ENTER,
@@ -40,7 +55,7 @@ index 95e1b60..a2f19e0 100644
      /* 0x1e */ 'a',
      /* 0x1f */ 's',
      /* 0x20 */ 'd',
-@@ -112,8 +118,8 @@ static const char at_to_doom[] =
+@@ -112,8 +119,8 @@ static const char at_to_doom[] =
      /* 0x35 */ '/',
      /* 0x36 */ KEY_RSHIFT,
      /* 0x37 */ KEYP_MULTIPLY,
@@ -51,7 +66,7 @@ index 95e1b60..a2f19e0 100644
      /* 0x3a */ KEY_CAPSLOCK,
      /* 0x3b */ KEY_F1,
      /* 0x3c */ KEY_F2,
-@@ -126,25 +132,25 @@ static const char at_to_doom[] =
+@@ -126,25 +133,25 @@ static const char at_to_doom[] =
      /* 0x43 */ KEY_F9,
      /* 0x44 */ KEY_F10,
      /* 0x45 */ KEY_NUMLOCK,
@@ -93,7 +108,7 @@ index 95e1b60..a2f19e0 100644
      /* 0x59 */ 0x0,
      /* 0x5a */ 0x0,
      /* 0x5b */ 0x0,
-@@ -152,30 +158,30 @@ static const char at_to_doom[] =
+@@ -152,30 +159,30 @@ static const char at_to_doom[] =
      /* 0x5d */ 0x0,
      /* 0x5e */ 0x0,
      /* 0x5f */ 0x0,
@@ -137,7 +152,7 @@ index 95e1b60..a2f19e0 100644
      /* 0x78 */ 0x0,
      /* 0x79 */ 0x0,
      /* 0x7a */ 0x0,
-@@ -251,111 +257,92 @@ int tty_is_kbd(int fd)
+@@ -251,111 +258,92 @@ int tty_is_kbd(int fd)
      }
  }
  
@@ -308,17 +323,17 @@ index 95e1b60..a2f19e0 100644
 -    /* Put in non-blocking mode */
 -    flags = fcntl(kb, F_GETFL, 0);
 -    fcntl(kb, F_SETFL, flags | O_NONBLOCK);
+-
+-    printf("Ready to read keycodes. Press Backspace to exit.\n");
 +    if (ioctl(kb, KDSKBMODE, K_MEDIUMRAW) != 0)
 +        I_Error("I_InitInput: can't read %s's keyboard raw: %s", name, strerror(errno));
  
--    printf("Ready to read keycodes. Press Backspace to exit.\n");
--
 -    return 0;
 +    printf("I_InitInput: on %s\n", name);
  }
  
  int kbd_read(int *pressed, unsigned char *key)
-@@ -366,7 +353,8 @@ int kbd_read(int *pressed, unsigned char *key)
+@@ -366,7 +354,8 @@ int kbd_read(int *pressed, unsigned char *key)
          return 0;
      }
  
@@ -328,7 +343,7 @@ index 95e1b60..a2f19e0 100644
      *key = data & 0x7F;
  
      /* Print the keycode. The top bit is the pressed/released
-@@ -436,16 +424,11 @@ void I_GetEvent(void)
+@@ -436,16 +425,11 @@ void I_GetEvent(void)
      
      while (kbd_read(&pressed, &key))
      {
@@ -346,7 +361,7 @@ index 95e1b60..a2f19e0 100644
          {
              // data1 has the key pressed, data2 has the character
              // (shift-translated, etc)
-@@ -475,7 +458,6 @@ void I_GetEvent(void)
+@@ -475,25 +459,17 @@ void I_GetEvent(void)
              {
                  D_PostEvent(&event);
              }
@@ -354,17 +369,246 @@ index 95e1b60..a2f19e0 100644
          }
      }
  
+ 
+-                /*
+-            case SDL_MOUSEMOTION:
+-                event.type = ev_mouse;
+-                event.data1 = mouse_button_state;
+-                event.data2 = AccelerateMouse(sdlevent.motion.xrel);
+-                event.data3 = -AccelerateMouse(sdlevent.motion.yrel);
+-                D_PostEvent(&event);
+-                break;
+-                */
++    I_ReadMouse();
+ }
+ 
+ void I_InitInput(void)
+ {
+     kbd_init();
++    I_InitMouse();
+ 
+     //UpdateFocus();
+ }
 diff --git a/fbdoom/i_input_tty.h b/fbdoom/i_input_tty.h
-index 541b419..c93e60b 100644
+index 541b419..52327f5 100644
 --- a/fbdoom/i_input_tty.h
 +++ b/fbdoom/i_input_tty.h
-@@ -1,4 +1,4 @@
+@@ -1,4 +1,8 @@
  #ifndef __I_INPUT_TTY__
  #define __I_INPUT_TTY__
 -void kbd_shutdown(void);
 +void I_ShutdownConsole(void);
++
++// i_mouse_evdev.c's
++void I_InitMouse(void);
++void I_ReadMouse(void);
  #endif /* #ifndef __I_INPUT_TTY__ */
 \ No newline at end of file
+diff --git a/fbdoom/i_mouse_evdev.c b/fbdoom/i_mouse_evdev.c
+new file mode 100644
+index 0000000..8ece12b
+--- /dev/null
++++ b/fbdoom/i_mouse_evdev.c
+@@ -0,0 +1,186 @@
++//
++// Copyright(C) 1993-1996 Id Software, Inc.
++// Copyright(C) 2005-2014 Simon Howard
++//
++// This program is free software; you can redistribute it and/or
++// modify it under the terms of the GNU General Public License
++// as published by the Free Software Foundation; either version 2
++// of the License, or (at your option) any later version.
++//
++// This program is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++// GNU General Public License for more details.
++//
++// DESCRIPTION:
++//      The mouse, from Linux's event devices, as Chocolate Doom's
++//      i_video.c has it from SDL
++//
++
++#include <dirent.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <linux/input.h>
++
++#include "d_event.h"
++#include "i_input_tty.h"
++#include "i_video.h"
++#include "m_argv.h"
++#include "m_misc.h"
++
++// Skink Max: the mouse, from its event device (evdev), as Chocolate Doom
++// 2.1.0 has SDL's: a change of buttons posted as it comes, data1 the
++// buttons held; the movement of a tic summed into one motion event, sped
++// up past mouse_threshold (AccelerateMouse), its vertical movement left
++// out with novert. Buttons are numbered as SDL 1.2 numbers them, less one:
++// left 0, right 1, middle 2, the wheel up and down 3 and 4 (a press and a
++// release each), side and extra 5 and 6. The mouse is the first
++// /dev/input/event* with X and Y movement and a left button; with none,
++// or -nomouse, or use_mouse 0, Doom plays without. In a file of its own,
++// as <linux/input.h>'s KEY_ names are doomkeys.h's too. i_input_tty.c
++// calls I_InitMouse from I_InitInput and I_ReadMouse from I_GetEvent.
++
++static int mouse_fd = -1;
++static int mouse_button_state = 0;
++
++static int HasBit(const unsigned long *bits, int bit)
++{
++    return (bits[bit / (8 * sizeof(long))] >> (bit % (8 * sizeof(long)))) & 1;
++}
++
++void I_InitMouse(void)
++{
++    unsigned long rel[REL_MAX / (8 * sizeof(long)) + 1];
++    unsigned long key[KEY_MAX / (8 * sizeof(long)) + 1];
++    char name[300];
++    struct dirent *e;
++    DIR *dir;
++    int fd;
++
++    if (!usemouse || M_CheckParm("-nomouse") > 0)
++        return;
++
++    dir = opendir("/dev/input");
++    if (dir == NULL)
++        return;
++
++    while (mouse_fd < 0 && (e = readdir(dir)) != NULL)
++    {
++        if (strncmp(e->d_name, "event", 5) != 0)
++            continue;
++        M_snprintf(name, sizeof(name), "/dev/input/%s", e->d_name);
++        fd = open(name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++        if (fd < 0)
++            continue;
++        memset(rel, 0, sizeof(rel));
++        memset(key, 0, sizeof(key));
++        if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) >= 0
++         && ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) >= 0
++         && HasBit(rel, REL_X) && HasBit(rel, REL_Y) && HasBit(key, BTN_LEFT))
++        {
++            mouse_fd = fd;
++            printf("I_InitInput: mouse on %s\n", name);
++        }
++        else
++        {
++            close(fd);
++        }
++    }
++    closedir(dir);
++
++    if (mouse_fd < 0)
++        printf("I_InitInput: no mouse (none, or no access to /dev/input)\n");
++}
++
++static int AccelerateMouse(int val)
++{
++    if (val < 0)
++        return -AccelerateMouse(-val);
++
++    if (val > mouse_threshold)
++    {
++        return (int)((val - mouse_threshold) * mouse_acceleration + mouse_threshold);
++    }
++    else
++    {
++        return val;
++    }
++}
++
++static void UpdateMouseButtonState(unsigned int button, boolean on)
++{
++    event_t event;
++
++    // Turn bit representing this button on or off.
++
++    if (on)
++    {
++        mouse_button_state |= (1 << button);
++    }
++    else
++    {
++        mouse_button_state &= ~(1 << button);
++    }
++
++    // Post an event with the new button state.
++
++    event.type = ev_mouse;
++    event.data1 = mouse_button_state;
++    event.data2 = event.data3 = 0;
++    D_PostEvent(&event);
++}
++
++void I_ReadMouse(void)
++{
++    struct input_event ie;
++    event_t ev;
++    int x = 0, y = 0;
++
++    if (mouse_fd < 0)
++        return;
++
++    while (read(mouse_fd, &ie, sizeof(ie)) == sizeof(ie))
++    {
++        if (ie.type == EV_REL && ie.code == REL_X)
++        {
++            x += ie.value;
++        }
++        else if (ie.type == EV_REL && ie.code == REL_Y)
++        {
++            y += ie.value;
++        }
++        else if (ie.type == EV_REL && ie.code == REL_WHEEL && ie.value != 0)
++        {
++            UpdateMouseButtonState(ie.value > 0 ? 3 : 4, true);
++            UpdateMouseButtonState(ie.value > 0 ? 3 : 4, false);
++        }
++        else if (ie.type == EV_KEY && ie.value != 2
++              && ie.code >= BTN_LEFT && ie.code <= BTN_EXTRA)
++        {
++            static const int buttons[] = { 0, 1, 2, 5, 6 };
++
++            UpdateMouseButtonState(buttons[ie.code - BTN_LEFT], ie.value != 0);
++        }
++    }
++
++    if (x != 0 || y != 0)
++    {
++        ev.type = ev_mouse;
++        ev.data1 = mouse_button_state;
++        ev.data2 = AccelerateMouse(x);
++
++        if (!novert)
++        {
++            ev.data3 = -AccelerateMouse(y);
++        }
++        else
++        {
++            ev.data3 = 0;
++        }
++
++        D_PostEvent(&ev);
++    }
++}
+diff --git a/fbdoom/i_video.h b/fbdoom/i_video.h
+index 145587c..ab92b75 100644
+--- a/fbdoom/i_video.h
++++ b/fbdoom/i_video.h
+@@ -142,6 +142,8 @@ extern boolean screenvisible;
+ 
+ extern float mouse_acceleration;
+ extern int mouse_threshold;
++extern int usemouse;
++extern int novert;
+ extern int vanilla_keyboard_mapping;
+ extern boolean screensaver_mode;
+ extern int usegamma;
 diff --git a/fbdoom/m_controls.c b/fbdoom/m_controls.c
 index f0ffa01..a5e83d0 100644
 --- a/fbdoom/m_controls.c

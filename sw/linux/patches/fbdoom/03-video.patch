@@ -2,13 +2,25 @@ The framebuffer as any fbdev program has it: 320x200 in 8 bits, Doom's
 palette in the hardware's (FBIOPUTCMAP), two pages flipped by panning
 (FBIOPAN_DISPLAY), each frame copied 64 bits at a time. The mode is set
 after the console is in graphics mode and put back on the way out: at
-exit, and on a fatal signal, which also gives the console back.
+exit, and on a fatal signal, which also gives the console back. The
+mouse on (use_mouse 1), as Chocolate Doom 2.1.0 has it, with its -novert
+and -nonovert, and its settings that mean something here bound, so the
+configuration file keeps them: use_mouse, mouse_acceleration,
+mouse_threshold, usegamma, vanilla_keyboard_mapping, novert.
 
 diff --git a/fbdoom/i_video_fbdev.c b/fbdoom/i_video_fbdev.c
-index c6e5925..cf76e54 100644
+index c6e5925..8ccf10d 100644
 --- a/fbdoom/i_video_fbdev.c
 +++ b/fbdoom/i_video_fbdev.c
-@@ -37,42 +37,53 @@ rcsid[] = "$Id: i_x.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
+@@ -28,6 +28,7 @@ rcsid[] = "$Id: i_x.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
+ #include "config.h"
+ #include "v_video.h"
+ #include "m_argv.h"
++#include "m_config.h"
+ #include "d_event.h"
+ #include "d_main.h"
+ #include "i_video.h"
+@@ -37,42 +38,58 @@ rcsid[] = "$Id: i_x.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
  #include "doomkeys.h"
  
  #include <stdbool.h>
@@ -29,10 +41,10 @@ index c6e5925..cf76e54 100644
  #include <sys/ioctl.h>
 +#include <sys/mman.h>
 +#include <linux/fb.h>
++
++#include "i_system.h"
  
 -//#define CMAP256
-+#include "i_system.h"
-+
 +// Skink Max: the screen is the framebuffer's 8-bit mode at Doom's own
 +// 320x200, the palette the hardware's, so a frame is Doom's buffer copied
 +// as it is, 64,000 bytes. Two pages, one shown while the other is
@@ -42,14 +54,13 @@ index c6e5925..cf76e54 100644
  
  struct fb_var_screeninfo fb = {};
 -int fb_scaling = 1;
+-int usemouse = 0;
 +static struct fb_var_screeninfo fb_orig;
 +static boolean fb_mode_set = false;
 +static uint8_t *fb_mem;
 +static size_t fb_mem_len;
 +static unsigned int fb_line_length;
 +static int fb_page;
-+
- int usemouse = 0;
  
 -struct color {
 -    uint32_t b:8;
@@ -57,14 +68,21 @@ index c6e5925..cf76e54 100644
 -    uint32_t r:8;
 -    uint32_t a:8;
 -};
++// Skink Max: the mouse on, as Chocolate Doom has it (i_input_tty.c reads
++// it), and its vertical movement, unless -novert or novert in the
++// configuration file turn that off
+ 
+-static struct color colors[256];
++int usemouse = 1;
++int novert = 0;
++
 +typedef struct
 +{
 +    byte r;
 +    byte g;
 +    byte b;
 +} col_t;
- 
--static struct color colors[256];
++
 +static col_t colors[256];
  
  // The screen buffer; this is modified to draw things to the screen
@@ -81,7 +99,7 @@ index c6e5925..cf76e54 100644
  
  // If true, game is running as a screensaver
  
-@@ -99,117 +110,109 @@ int mouse_threshold = 10;
+@@ -99,117 +116,109 @@ int mouse_threshold = 10;
  
  int usegamma = 0;
  
@@ -166,11 +184,11 @@ index c6e5925..cf76e54 100644
 +
 +    // The terminal first: in graphics mode, the console leaves the
 +    // screen alone
-+
-+    I_InitInput();
  
 -    /* Open fbdev file descriptor */
 -    fd_fb = open("/dev/fb0", O_RDWR);
++    I_InitInput();
++
 +    fd_fb = open("/dev/fb0", O_RDWR | O_CLOEXEC);
      if (fd_fb < 0)
      {
@@ -276,7 +294,7 @@ index c6e5925..cf76e54 100644
  }
  
  void I_StartFrame (void)
-@@ -402,48 +405,26 @@ void I_UpdateNoBlit (void)
+@@ -402,48 +411,26 @@ void I_UpdateNoBlit (void)
  
  void I_FinishUpdate (void)
  {
@@ -339,7 +357,7 @@ index c6e5925..cf76e54 100644
  }
  
  //
-@@ -455,42 +436,24 @@ void I_ReadScreen (byte* scr)
+@@ -455,42 +442,24 @@ void I_ReadScreen (byte* scr)
  }
  
  //
@@ -390,7 +408,7 @@ index c6e5925..cf76e54 100644
  }
  
  // Given an RGB value, find the closest matching palette index.
-@@ -499,22 +462,15 @@ int I_GetPaletteIndex (int r, int g, int b)
+@@ -499,22 +468,15 @@ int I_GetPaletteIndex (int r, int g, int b)
  {
      int best, best_diff, diff;
      int i;
@@ -416,3 +434,49 @@ index c6e5925..cf76e54 100644
  
          if (diff < best_diff)
          {
+@@ -545,6 +507,27 @@ void I_SetWindowTitle (char *title)
+ 
+ void I_GraphicsCheckCommandLine (void)
+ {
++    //!
++    // @category video
++    //
++    // Disable vertical mouse movement.
++    //
++
++    if (M_CheckParm("-novert"))
++    {
++        novert = true;
++    }
++
++    //!
++    // @category video
++    //
++    // Enable vertical mouse movement.
++    //
++
++    if (M_CheckParm("-nonovert"))
++    {
++        novert = false;
++    }
+ }
+ 
+ void I_SetGrabMouseCallback (grabmouse_callback_t func)
+@@ -555,8 +538,17 @@ void I_EnableLoadingDisk(void)
+ {
+ }
+ 
++// Skink Max: Chocolate Doom's, those that mean something here; its
++// window's and SDL's are left out
++
+ void I_BindVideoVariables (void)
+ {
++    M_BindVariable("use_mouse",                 &usemouse);
++    M_BindVariable("mouse_acceleration",        &mouse_acceleration);
++    M_BindVariable("mouse_threshold",           &mouse_threshold);
++    M_BindVariable("usegamma",                  &usegamma);
++    M_BindVariable("vanilla_keyboard_mapping",  &vanilla_keyboard_mapping);
++    M_BindVariable("novert",                    &novert);
+ }
+ 
+ void I_DisplayFPSDots (boolean dots_on)

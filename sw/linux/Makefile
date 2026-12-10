@@ -1148,7 +1148,7 @@ $(B)/pkg/fbdoom.stamp: $(B)/fbdoom/fbdoom/fbdoom
 	cp $(B)/fbdoom/fbdoom/fbdoom $(B)/pkg/fbdoom/usr/bin/
 	llvm-strip$(LLVM_SUFFIX) $(B)/pkg/fbdoom/usr/bin/fbdoom
 	touch $@
-$(eval $(call package,fbdoom,0_git20261021,r2,Doom on the framebuffer with its music on the OPL3,GPL-2.0-or-later,https://github.com/maximevince/fbDOOM))
+$(eval $(call package,fbdoom,0_git20261021,r3,Doom on the framebuffer with its music on the OPL3,GPL-2.0-or-later,https://github.com/maximevince/fbDOOM))
 
 # Lua: lua and luac, stripped, their manual pages, and the empty
 # directories its modules go in
