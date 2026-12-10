@@ -37,7 +37,6 @@ assign HDMI_BOB_DEINT = 0;
 assign AUDIO_S = 1;
 assign AUDIO_MIX = 0;
 
-assign LED_DISK = 0;
 assign LED_POWER = 0;
 assign BUTTONS = 0;
 
@@ -285,5 +284,17 @@ assign VGA_HS = HSync;
 assign VGA_VS = VSync;
 
 assign LED_USER = running;
+
+// The disk light: on while the card's chip select is low, and for 1/16 s
+// after (2^22 clocks at 70 MHz), so a single block (a quarter of a
+// millisecond at the card's 17.5 MHz) shows.
+// LED_DISK[1] low lets the MiSTer light it for its own disk too, as the
+// template has it.
+reg [21:0] disk_led_hold = 0;
+always @(posedge clk_sys) begin
+	if (!SD_CS) disk_led_hold <= '1;
+	else if (disk_led_hold != 0) disk_led_hold <= disk_led_hold - 1'd1;
+end
+assign LED_DISK = {1'b0, disk_led_hold != 0};
 
 endmodule
