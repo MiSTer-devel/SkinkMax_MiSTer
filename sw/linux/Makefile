@@ -4,7 +4,8 @@
 #                   Linux, which the boot loader (../boot) loads from the
 #                   card's FAT32 partition into the bottom of RAM
 #   make card       build/card.img, a whole card to write with any imaging
-#                   tool: SKINKMAX.BIN on FAT32 (256 MiB), and the root
+#                   tool: SKINKMAX.BIN and the boot loader's picture,
+#                   SKINKMAX.PIC, on FAT32 (256 MiB), and the root
 #                   filesystem on ext4 (1 GiB), installed by apk from the
 #                   repository's packages
 #   make repo       build/repo, the package repository: riscv64/'s packages,
@@ -871,14 +872,23 @@ $(P)/skinkmax-base.stamp: $(ROOT_FILES) $(B)/bootlog $(B)/pppfresh apk/skinkmax-
 $(eval $(call package,skinkmax-base,1,r5,Skink Max's directories and settings,GPL-2.0-only,,shadow,\
 	--script post-upgrade:apk/skinkmax-base.post-upgrade))
 
-# skinkmax-kernel: SKINKMAX.BIN, OpenSBI with the device tree and Linux, in
-# /boot, the card's FAT32 partition, which the boot loader loads it from
-$(P)/skinkmax-kernel.stamp: $(B)/SKINKMAX.BIN
+# The boot loader's picture, SKINKMAX.PIC (tools/mkpic.py), from
+# art/lizard.png: jimmiet's "lizard" (openclipart.org/detail/178417, public
+# domain), art/lizard.svg, as Inkscape draws it 400 pixels wide:
+#   inkscape --export-type=png --export-area-drawing --export-width=400 \
+#     --export-filename=art/lizard.png art/lizard.svg
+$(B)/SKINKMAX.PIC: art/lizard.png ../../tools/mkpic.py
+	../../tools/mkpic.py $< $@
+
+# skinkmax-kernel: SKINKMAX.BIN, OpenSBI with the device tree and Linux,
+# and SKINKMAX.PIC, in /boot, the card's FAT32 partition, which the boot
+# loader loads them from
+$(P)/skinkmax-kernel.stamp: $(B)/SKINKMAX.BIN $(B)/SKINKMAX.PIC
 	rm -rf $(P)/skinkmax-kernel
 	mkdir -p $(P)/skinkmax-kernel/boot
-	cp $(B)/SKINKMAX.BIN $(P)/skinkmax-kernel/boot/
+	cp $(B)/SKINKMAX.BIN $(B)/SKINKMAX.PIC $(P)/skinkmax-kernel/boot/
 	touch $@
-$(eval $(call package,skinkmax-kernel,$(KVER),r1,Linux with OpenSBI and the device tree,GPL-2.0-only AND BSD-2-Clause,https://www.kernel.org))
+$(eval $(call package,skinkmax-kernel,$(KVER),r2,Linux with OpenSBI and the device tree; the boot picture,GPL-2.0-only AND BSD-2-Clause AND LicenseRef-Public-Domain,https://www.kernel.org))
 
 # musl: the C library and the dynamic linker, a link to it
 MUSL_PKGVER = $(shell cat $(MUSL)/VERSION)_git$(shell git -C $(MUSL) log -1 --format=%cd --date=format:%Y%m%d)
@@ -1234,8 +1244,8 @@ $(B)/bootlog: bootlog.c $(LIBC)
 # are Skink Max's programs (mandoc's trigger makes its database at the
 # card's first install); then the card's own files (CARD_FILES): its
 # settings for apk and its accounts, /etc/shadow root's alone.
-# SKINKMAX.BIN goes from its /boot to build/boot, for the card's FAT32
-# partition, which is /boot on the card. /dev is devtmpfs, mounted by the
+# /boot's files (SKINKMAX.BIN and .PIC) go to build/boot, for the card's
+# FAT32 partition, which is /boot on the card. /dev is devtmpfs, mounted by the
 # kernel.
 $(B)/root.stamp: $(REPO)/Packages.adb $(addprefix root/,$(CARD_FILES))
 	rm -rf $(B)/root $(B)/boot
@@ -1245,7 +1255,7 @@ $(B)/root.stamp: $(REPO)/Packages.adb $(addprefix root/,$(CARD_FILES))
 	cd root && cp --parents $(CARD_FILES) $(B)/root/
 	chmod 600 $(B)/root/etc/shadow
 	mkdir -p $(B)/boot
-	mv $(B)/root/boot/SKINKMAX.BIN $(B)/boot/
+	mv $(B)/root/boot/SKINKMAX.BIN $(B)/root/boot/SKINKMAX.PIC $(B)/boot/
 	touch $@
 
 # ---- The kernel ----
@@ -1384,6 +1394,6 @@ clean:
 card: $(B)/card.img
 
 $(B)/card.img: $(B)/root.stamp ../../tools/mkcard.sh
-	../../tools/mkcard.sh $@ 256 $(B)/boot/SKINKMAX.BIN 1024 $(B)/root
+	../../tools/mkcard.sh $@ 256 $(B)/boot 1024 $(B)/root
 
 .PHONY: all card clean musl repo apk-key publish
