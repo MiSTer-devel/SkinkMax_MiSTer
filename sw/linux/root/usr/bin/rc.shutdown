@@ -20,9 +20,22 @@ echo Shutting down
 # The seed for the next boot (rc.init).
 dd if=/dev/urandom of=/var/lib/random-seed count=1 bs=512 2>/dev/null
 
-# Every process but init and this one asked to end, then made to.
-killall5 -s TERM
+# Every process but init, this one and pppd asked to end, then made to;
+# pppd last, as it carries the network's link to the MiSTer, which the
+# others' last packets need: an ssh session's end, without which its
+# client waits on. Then pppd, given 3 seconds to end the link (LCP's
+# Terminate), and anything left.
+ppp=$(pidof pppd | tr ' ' ',')
+killall5 ${ppp:+-o "$ppp"} -s TERM
 sleep 3
+killall5 ${ppp:+-o "$ppp"} -s KILL
+if [ -n "$ppp" ]; then
+	kill -s TERM $(echo "$ppp" | tr ',' ' ')
+	for i in 1 2 3; do
+		pidof pppd >/dev/null || break
+		sleep 1
+	done
+fi
 killall5 -s KILL
 
 # Every filesystem unmounted but /proc, and the root, which is in use
