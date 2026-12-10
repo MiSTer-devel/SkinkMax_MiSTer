@@ -1,6 +1,0 @@
-
-config MMC_SKINKMAX
-	bool "Skink Max's SD card"
-	depends on MMC && RISCV
-	help
-	  The card in Skink Max's SD slot, through its card engine.

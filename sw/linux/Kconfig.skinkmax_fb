@@ -1,9 +1,0 @@
-
-config FB_SKINKMAX
-	bool "Skink Max's framebuffer"
-	depends on FB && RISCV
-	select FB_IOMEM_HELPERS
-	help
-	  Skink Max's video: 640x480 at 60 Hz, or 320 wide with every pixel
-	  doubled; 8-bit indexed, RGB565 or XRGB8888; pages flipped at
-	  vblank.

@@ -1,5 +1,0 @@
-# /etc/default/useradd: what useradd gives a new account when its command
-# line doesn't say (useradd(8), its -D). bash is the shell people log in
-# to; there's no mail, so no mail spool.
-SHELL=/bin/bash
-CREATE_MAIL_SPOOL=no

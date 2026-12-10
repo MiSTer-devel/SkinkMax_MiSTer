@@ -1,5 +1,0 @@
-#!/bin/sh
-# Restarts the machine: sinit, sent SIGINT, runs /bin/rc.shutdown reboot,
-# as morpheus's reboot has it (git.2f30.org/fs, bin/reboot). Root's to run.
-
-/bin/kill -s INT 1

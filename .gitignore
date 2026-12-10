@@ -38,7 +38,5 @@ c5_pin_model_dump.txt
 *_netlist
 *.cdf
 **/.DS_Store
-sw/*/build/
-sw/*/build-sim/
 sim/obj_dir*/
 sim/frames/
