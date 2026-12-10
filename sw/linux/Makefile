@@ -894,7 +894,7 @@ $(P)/skinkmax-kernel.stamp: $(B)/SKINKMAX.BIN $(B)/SKINKMAX.PIC
 	mkdir -p $(P)/skinkmax-kernel/boot
 	cp $(B)/SKINKMAX.BIN $(B)/SKINKMAX.PIC $(P)/skinkmax-kernel/boot/
 	touch $@
-$(eval $(call package,skinkmax-kernel,$(KVER),r2,Linux with OpenSBI and the device tree; the boot picture,GPL-2.0-only AND BSD-2-Clause AND LicenseRef-Public-Domain,https://www.kernel.org))
+$(eval $(call package,skinkmax-kernel,$(KVER),r4,Linux with OpenSBI and the device tree; the boot picture,GPL-2.0-only AND BSD-2-Clause AND LicenseRef-Public-Domain,https://www.kernel.org))
 
 # musl: the C library and the dynamic linker, a link to it
 MUSL_PKGVER = $(shell cat $(MUSL)/VERSION)_git$(shell git -C $(MUSL) log -1 --format=%cd --date=format:%Y%m%d)
