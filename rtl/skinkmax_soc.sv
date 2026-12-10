@@ -375,6 +375,40 @@ assign log_done = wr_done && wr_who == W_LOG;
 wire stat_fetch_refill, stat_data_refill, stat_writeback, stat_fetch_wait, stat_data_wait,
      stat_wb_wait, stat_busy;
 
+// ---- DMA: the sound [0] and the card [1] share the DDR3 port's requester ----
+
+wire        dma_req, dma_write, dma_rvalid, dma_done;
+wire [27:0] dma_addr;
+wire [63:0] dma_wdata, dma_rdata;
+wire  [2:0] dma_beat;
+
+wire  [1:0] dc_req, dc_write, dc_rvalid, dc_done;
+wire [27:0] dc_addr [2];
+wire [63:0] dc_wdata [2];
+wire  [2:0] dc_beat;
+wire [63:0] dc_rdata;
+
+skinkmax_dma dma
+(
+	.clk(clk),
+	.req(dc_req),
+	.write(dc_write),
+	.addr(dc_addr),
+	.wdata(dc_wdata),
+	.beat(dc_beat),
+	.rvalid(dc_rvalid),
+	.rdata(dc_rdata),
+	.done(dc_done),
+	.dma_req(dma_req),
+	.dma_write(dma_write),
+	.dma_addr(dma_addr),
+	.dma_wdata(dma_wdata),
+	.dma_beat(dma_beat),
+	.dma_rvalid(dma_rvalid),
+	.dma_rdata(dma_rdata),
+	.dma_done(dma_done)
+);
+
 skinkmax_ddr ddr
 (
 	.clk(clk),
@@ -385,6 +419,14 @@ skinkmax_ddr ddr
 	.wr_data(wr_who == W_LD ? ld_data : wr_who == W_RP ? rp_q[63:0] : log_data),
 	.wr_be(wr_who == W_LD ? ld_be : wr_who == W_RP ? rp_q[71:64] : log_be),
 	.wr_done(wr_done),
+	.dma_req(dma_req),
+	.dma_write(dma_write),
+	.dma_addr(dma_addr),
+	.dma_wdata(dma_wdata),
+	.dma_beat(dma_beat),
+	.dma_rvalid(dma_rvalid),
+	.dma_rdata(dma_rdata),
+	.dma_done(dma_done),
 	.fetch_cmd_valid(fetch_cmd_valid),
 	.fetch_cmd_ready(fetch_cmd_ready),
 	.fetch_cmd_address(fetch_cmd_address),
@@ -569,18 +611,26 @@ skinkmax_input input_
 wire [15:0] pcm_l, pcm_r, opl3_l, opl3_r;
 wire        mix_cut;    // the sum below is held at an end (counted in skinkmax_opl3)
 
+assign dc_write[0] = 0;
+assign dc_wdata[0] = 0;
+
 skinkmax_sound #(.CLK_HZ(CLK_HZ[31:0])) sound
 (
 	.clk(clk),
 	.reset(cpu_reset),
 	.sel(dev_sel && page == PAGE_SOUND),
 	.write(io_cmd_write),
-	.offset(dev_offset[5:0]),
+	.offset(dev_offset[6:0]),
 	.wdata(io_cmd_data),
 	.mask(io_cmd_mask),
 	.rdata(sound_rdata),
 	.rerror(sound_error),
 	.irq(sound_irq),
+	.dma_req(dc_req[0]),
+	.dma_addr(dc_addr[0]),
+	.dma_rvalid(dc_rvalid[0]),
+	.dma_rdata(dc_rdata),
+	.dma_done(dc_done[0]),
 	.left(pcm_l),
 	.right(pcm_r)
 );
@@ -691,6 +741,14 @@ skinkmax_spi spi
 	.rdata(spi_rdata),
 	.rerror(spi_error),
 	.irq(spi_irq),
+	.dma_req(dc_req[1]),
+	.dma_write(dc_write[1]),
+	.dma_addr(dc_addr[1]),
+	.dma_wdata(dc_wdata[1]),
+	.dma_beat(dc_beat),
+	.dma_rvalid(dc_rvalid[1]),
+	.dma_rdata(dc_rdata),
+	.dma_done(dc_done[1]),
 	.sck(SD_SCK),
 	.mosi(SD_MOSI),
 	.cs_n(SD_CS),

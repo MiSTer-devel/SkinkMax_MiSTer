@@ -54,6 +54,8 @@
 //                            0xFD after the last) rather than 0xFE
 //                    [7]     read: a block whose CRC16 is wrong stops it
 //                    [13:8]  command: its index
+//                    [14]    read, write: DMA, the blocks to or from RAM
+//                            by the segment list (below), not the CPU
 //                    [31:16] read, write: how many blocks
 //                    [63:32] command: its argument
 //                  read: the last written
@@ -70,8 +72,23 @@
 //   +0xA8 eie      [0] interrupt when finished, [1] when the CPU's buffer is
 //                  ready
 //   +0xB0 ecount   read: [15:0] blocks the engine has read or written,
-//                  [31:16] buffers the CPU has handed over
+//                  [31:16] buffers the CPU (or DMA) has handed over
+//   +0xB8 esg      write, all 8 bytes: add a segment to the list, [31:0]
+//                  its physical address and [63:32] its length in bytes,
+//                  both multiples of 64; read: [5:0] segments in the list
+//   +0xC0 esgclear write: empty the list (not while running)
 //   +0x400-0x7FF   the buffers: 0 at 0x400, 1 at 0x600
+//
+// DMA (ecmd [14]): the blocks go to RAM, or come from it, in 64-byte lines
+// through skinkmax_dma, in place of the CPU working the buffers: each
+// buffer the engine fills is copied out and handed back, each free one is
+// filled and handed over, as the CPU would. Where in RAM is the segment
+// list's, up to 32 segments, used in order and each to its end, which the
+// driver gives before ecmd: Linux's scatter list for the request. The
+// block length must be a multiple of 64. Finished (estatus [2], and its
+// interrupt) waits for the last line to be in RAM. An error, or an abort,
+// stops DMA after the line it's on; what's left of the list is the
+// driver's to clear.
 //
 // Errors: 0 none, 1 no R1 in 16 bytes, 2 no data token in etimeout bytes,
 // 3 an error token, 4 a block's CRC16 was wrong, 5 the card didn't accept
@@ -111,6 +128,16 @@ module skinkmax_spi
 	output reg        rerror,
 
 	output            irq,
+
+	// DMA (skinkmax_dma): a line at a time, to RAM or from it
+	output reg        dma_req = 0,
+	output reg        dma_write = 0,
+	output     [27:0] dma_addr,
+	output     [63:0] dma_wdata,
+	input       [2:0] dma_beat,
+	input             dma_rvalid,
+	input      [63:0] dma_rdata,
+	input             dma_done,
 
 	output reg        sck,
 	output reg        mosi,
@@ -220,14 +247,27 @@ reg        stopping;       // the multiple-block write's stop token went
 reg [63:0] reg_q;
 reg        q_buf;
 
-// Running: an operation, or an aborted one's last byte still going out
-wire e_running = es != E_IDLE || eng_req || (f_eng && state != S_IDLE);
+// ---- DMA's state (driven below) ----
+typedef enum logic [1:0] {M_IDLE, M_LOAD, M_SEG, M_XFER} mstate_t;
+mstate_t   ms = M_IDLE;
+wire       m_busy = ms != M_IDLE;
+wire       m_hand;         // DMA hands a buffer over, as ebufdone would
+wire       e_dma  = ecmd[14];
+reg  [5:0] sg_n = 0;       // segments in DMA's list
+
 wire reading   = e_op == OP_READ;
 wire writing   = e_op == OP_WRITE;
+// Reading by DMA: blocks the engine has read that aren't in RAM yet
+wire m_pending = e_dma && reading && err == ERR_NONE && c_count != e_count;
+// Running: an operation, or an aborted one's last byte still going out,
+// or DMA with a line under way or still to do
+wire e_running = es != E_IDLE || eng_req || (f_eng && state != S_IDLE) || m_busy || m_pending;
 wire c_ready   = reading ? full[c_buf]
                : writing ? !full[c_buf] && c_count != e_blocks
                : 1'b0;
-wire [1:0] eip = {c_ready, finished};
+// Finished, with DMA's last line in RAM too
+wire e_finished = finished && !m_busy && !m_pending;
+wire [1:0] eip = {c_ready, e_finished};
 assign irq = |(ie & ip) | |(eie & eip);
 
 function automatic [6:0] crc7_byte(input [6:0] c, input [7:0] d);
@@ -265,9 +305,14 @@ wire [7:0] cmd_byte = k == 1 ? {2'b01, e_index}
                     : {crc7, 1'b1};
 
 // ---- The buffers: eight byte lanes of 128 bytes ----
-// Port a is the CPU's (a word, by lanes); port b the engine's (a byte).
-wire [6:0] a_word = offset[9:3];
-wire [7:0] a_we   = (sel && write && is_buf) ? mask : 8'd0;
+// Port a is the CPU's (a word, by lanes), or DMA's while it works; port b
+// the engine's (a byte).
+wire       m_port;         // DMA has port a
+wire [6:0] m_word;
+wire       m_we;
+wire [6:0] a_word = m_port ? m_word : offset[9:3];
+wire [7:0] a_we   = m_port ? {8{m_we}} : (sel && write && is_buf) ? mask : 8'd0;
+wire [63:0] a_d   = m_port ? dma_rdata : wdata;
 wire [63:0] a_q;
 
 reg  [9:0] b_addr;         // {buffer, byte}
@@ -282,7 +327,7 @@ generate for (g = 0; g < 8; g++) begin : lane
 		.clk(clk),
 		.a_addr(a_word),
 		.a_we(a_we[g]),
-		.a_d(wdata[8 * g +: 8]),
+		.a_d(a_d[8 * g +: 8]),
 		.a_q(a_q[8 * g +: 8]),
 		.b_addr(b_addr[9:3]),
 		.b_we(b_we && b_addr[2:0] == g),
@@ -468,8 +513,8 @@ always @(posedge clk) begin
 		      - (pop ? 1'd1 : 1'd0);
 
 		// ---- The engine ----
-		// The CPU hands a buffer over
-		if (sel && write && offset == 11'hA0 && lo && (reading || writing)) begin
+		// The CPU hands a buffer over, or DMA does
+		if (((sel && write && offset == 11'hA0 && lo) || m_hand) && (reading || writing)) begin
 			full[c_buf] <= writing;
 			c_buf       <= !c_buf;
 			c_count     <= c_count + 1'd1;
@@ -720,15 +765,120 @@ always @(posedge clk) begin
 		11'h80: reg_q <= ecmd;
 		11'h88: reg_q <= {54'd0, blklen};
 		11'h90: reg_q <= {32'd0, etimeout};
-		11'h98: reg_q <= {r3, 8'd0, r2, r1, 1'b0, err, c_buf, finished, c_ready, e_running};
+		11'h98: reg_q <= {r3, 8'd0, r2, r1, 1'b0, err, c_buf, e_finished, c_ready, e_running};
 		11'hA0: reg_q <= 64'd0;
 		11'hA8: reg_q <= {62'd0, eie};
 		11'hB0: reg_q <= {32'd0, c_count, e_count};
+		11'hB8: reg_q <= {58'd0, sg_n};
+		11'hC0: reg_q <= 64'd0;
 		default: if (!is_buf) rerror <= sel;
 	endcase
 end
 
 assign rdata = q_buf ? a_q : reg_q;
+
+// ---- DMA: the buffers to RAM and from it ----
+//
+// Card to RAM: a buffer the engine has filled is read a line at a time
+// into line (M_LOAD), then written out (M_XFER). RAM to card: each line of
+// a free buffer is read from RAM into it as it comes (M_XFER). Either way
+// M_SEG first makes sure there's a segment with room. A line, once asked
+// for, is seen to its end, as the DDR3's burst can't be cut short; a reset
+// meanwhile only stops what comes after.
+
+reg [25:0] sg_addr [32];   // the list: each segment's address [31:6] ...
+reg [25:0] sg_len  [32];   // ... and its length in lines
+reg  [4:0] sg_rd = 0, sg_wr = 0;
+reg [25:0] cur_addr;       // the segment in use: its next line ...
+reg [25:0] cur_left = 0;   // ... and the lines left in it
+reg  [3:0] m_line;         // the line of the block
+reg  [3:0] m_w;            // loading: the word asked for
+reg [63:0] line [8];
+reg        m_abandon = 0;  // reset came while a line was under way
+
+wire [3:0] m_lines = blklen[9:6];
+wire       m_ok    = e_dma && err == ERR_NONE && !reset;
+wire       m_last  = m_line + 1'd1 == m_lines;
+wire       sg_push  = sel && write && offset == 11'hB8 && lo && hi && wdata[63:38] != 0;
+wire       sg_clear = sel && write && offset == 11'hC0 && lo && !e_running;
+
+assign m_port    = ms == M_LOAD || (ms == M_XFER && !dma_write);
+assign m_word    = {c_buf, m_line[2:0], ms == M_LOAD ? m_w[2:0] : dma_beat};
+assign m_we      = ms == M_XFER && dma_rvalid && !m_abandon;
+assign m_hand    = ms == M_XFER && dma_done && m_last && !m_abandon;
+assign dma_addr  = {cur_addr[21:0], 6'd0};
+assign dma_wdata = line[dma_beat];
+
+always @(posedge clk) begin
+	if (sg_push) begin
+		sg_addr[sg_wr] <= wdata[31:6];
+		sg_len[sg_wr]  <= wdata[63:38];
+		sg_wr <= sg_wr + 1'd1;
+	end
+
+	case (ms)
+		M_IDLE:
+			if (m_ok && reading && full[c_buf]) begin
+				ms     <= M_LOAD;
+				m_w    <= 0;
+				m_line <= 0;
+			end else if (m_ok && writing && !full[c_buf] && c_count != e_blocks) begin
+				ms     <= M_SEG;
+				m_line <= 0;
+			end
+		M_LOAD: begin
+			if (m_w != 0) line[m_w[2:0] - 1'd1] <= a_q;
+			m_w <= m_w + 1'd1;
+			if (m_w == 4'd8) ms <= M_SEG;
+			if (!m_ok) ms <= M_IDLE;
+		end
+		M_SEG:
+			if (!m_ok)
+				ms <= M_IDLE;
+			else if (cur_left != 0) begin
+				dma_req   <= 1;
+				dma_write <= reading;
+				ms        <= M_XFER;
+			end else if (sg_n != 0) begin
+				cur_addr <= sg_addr[sg_rd];
+				cur_left <= sg_len[sg_rd];
+				sg_rd    <= sg_rd + 1'd1;
+			end
+		M_XFER:
+			if (dma_done) begin
+				dma_req  <= 0;
+				cur_addr <= cur_addr + 1'd1;
+				cur_left <= cur_left - 1'd1;
+				if (m_abandon || m_last) begin
+					ms <= M_IDLE;
+					m_abandon <= 0;
+				end else begin
+					m_line <= m_line + 1'd1;
+					m_w    <= 0;
+					ms     <= reading ? M_LOAD : M_SEG;
+				end
+			end
+		default: ms <= M_IDLE;
+	endcase
+
+	sg_n <= sg_n + (sg_push ? 1'd1 : 1'd0)
+	      - ((ms == M_SEG && m_ok && cur_left == 0 && sg_n != 0) ? 1'd1 : 1'd0);
+
+	if (sg_clear) begin
+		sg_rd    <= 0;
+		sg_wr    <= 0;
+		sg_n     <= 0;
+		cur_left <= 0;
+	end
+	if (reset) begin
+		if (ms == M_XFER && !dma_done) m_abandon <= 1;
+		else ms <= M_IDLE;
+		sg_rd    <= 0;
+		sg_wr    <= 0;
+		sg_n     <= 0;
+		cur_left <= 0;
+	end
+end
 
 endmodule
 

@@ -29,7 +29,7 @@ case "$DELAYS" in
 esac
 if [ -n "$TRACE_IO" ]; then OBJ=$OBJ-trace; DEFS="$DEFS +define+SKINKMAX_TRACE_IO"; fi
 SRC="rtl/vexii/VexiiRiscv.v rtl/skinkmax_cdc.sv rtl/skinkmax_clint.sv rtl/skinkmax_plic.sv rtl/skinkmax_spi.sv rtl/skinkmax_io.sv
-	rtl/skinkmax_ddr.sv rtl/skinkmax_sdram.sv rtl/skinkmax_video.sv rtl/skinkmax_rtc.sv rtl/skinkmax_ps2.sv
+	rtl/skinkmax_ddr.sv rtl/skinkmax_dma.sv rtl/skinkmax_sdram.sv rtl/skinkmax_video.sv rtl/skinkmax_rtc.sv rtl/skinkmax_ps2.sv
 	rtl/skinkmax_input.sv rtl/skinkmax_sound.sv rtl/skinkmax_rng.sv rtl/skinkmax_uart.sv rtl/skinkmax_memstat.sv
 	rtl/skinkmax_opl3.sv rtl/skinkmax_soc.sv sys/hps_io.sv
 	rtl/opl3/opl3_pkg.sv rtl/opl3/afifo.v rtl/opl3/synchronizer.sv rtl/opl3/edge_detector.sv

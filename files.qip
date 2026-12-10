@@ -5,6 +5,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_plic.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_spi.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_io.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_ddr.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_dma.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_sdram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_soc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_video.sv
