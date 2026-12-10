@@ -1,0 +1,60 @@
+// Skink Max's settings for fastfetch: the skink for its logo
+// (/usr/share/fastfetch/logos/skinkmax.txt), in Skink 2's colours, and
+// the labels to match. A ~/.config/fastfetch/config.jsonc of your own is
+// read instead of this one. A config prints only the modules it lists:
+// these are fastfetch's default ones (DEFAULT_STRUCTURE in its
+// CMakeLists.txt); those that find nothing print nothing.
+{
+    "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+    "logo": {
+        "type": "file",
+        "source": "skinkmax.txt",
+        "color": {
+            "1": "light_yellow",
+            "2": "light_white",
+            "3": "yellow",
+            "4": "light_blue"
+        },
+        "padding": {
+            "left": 2,
+            "right": 4
+        }
+    },
+    "display": {
+        "color": {
+            "keys": "light_yellow",
+            "title": "light_blue"
+        }
+    },
+    "modules": [
+        "title",
+        "separator",
+        "os",
+        "host",
+        "kernel",
+        "uptime",
+        "packages",
+        "shell",
+        "display",
+        "de",
+        "wm",
+        "wmtheme",
+        "theme",
+        "icons",
+        "font",
+        "cursor",
+        "terminal",
+        "terminalfont",
+        "cpu",
+        "gpu",
+        "memory",
+        "swap",
+        "disk",
+        "localip",
+        "battery",
+        "poweradapter",
+        "locale",
+        "break",
+        "colors"
+    ]
+}

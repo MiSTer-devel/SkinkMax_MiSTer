@@ -60,17 +60,17 @@
 # Chocolate Doom by their commits (dash's, its v0.5.13.6 release; pppd's,
 # v2.5.5; Vim's, v9.2.1501; Chocolate Doom's, 2.1.0); ncurses, libedit,
 # iputils, iproute2, OpenSSH, shadow, sudo, less, nano, zlib, mandoc,
-# ALSA's, OpenSSL, apk-tools and Lua as below; compiler-rt and LLVM's
+# ALSA's, OpenSSL, apk-tools, Lua and fastfetch as below; compiler-rt and LLVM's
 # CMake modules by the SHA-256 of the release files whose signatures
 # (LLVM's release-keys.asc, Tobias Hieta's key) checked good.
 # Everything builds with Clang and
 # LLVM's tools, version 15 or later (LLVM_SUFFIX picks one, -19 by default as
 # Debian 12 names them): riscv64-unknown-elf's linker can't link the kernel's
 # vDSO or OpenSBI, which are position-independent. Also needs dtc and the
-# usual kernel build tools (flex, bison, bc, cpio), CMake for compiler-rt,
-# and autoconf and automake for dash, and libtool too for pppd; Meson and
-# Ninja for iputils and apk-tools, and fakeroot for apk's packages and
-# database. Lua, for apk's build, is built here from its release.
+# usual kernel build tools (flex, bison, bc, cpio), CMake for compiler-rt
+# and fastfetch, and autoconf and automake for dash, and libtool too for
+# pppd; Meson for iputils and apk-tools, Ninja for those and fastfetch, and
+# fakeroot for apk's packages and database. Lua, for apk's build, is built here from its release.
 
 LLVM_SUFFIX ?= -19
 JOBS  ?= $(shell nproc)
@@ -181,6 +181,11 @@ APK_SHA     := 6098fed5888a392bf5337a728a78ce1707a28cf9ec2650f078e29f21e9bc926f
 LUA_VER     := 5.5.1
 LUA_URL     := https://www.lua.org/ftp/lua-$(LUA_VER).tar.gz
 LUA_SHA     := 1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce
+# fastfetch, by the SHA-256 of the release whose SHA-512 is the one in
+# Alpine's APKBUILD for it
+FASTFETCH_VER := 2.72.0
+FASTFETCH_URL := https://github.com/fastfetch-cli/fastfetch/archive/refs/tags/$(FASTFETCH_VER).tar.gz
+FASTFETCH_SHA := 7d5964e7e91a2bc04725cf8fb7f4b0481d528e797dbf2ef60a095cc1b82123e7
 PPP_URL      := https://github.com/ppp-project/ppp.git
 PPP_COMMIT   := 4dc474cacfa045d1ee1b10c388d8c864e3ed3b30
 # fbDOOM, and Chocolate Doom at its 2.1.0 release's commit, for the files
@@ -297,7 +302,8 @@ $(B)/dl/sudo-$(SUDO_VER).tar.gz:
 	echo "$(SUDO_SHA)  $@.part" | sha256sum -c --quiet
 	mv $@.part $@
 
-# bash, less, nano, zlib, mandoc, ALSA's, OpenSSL, apk-tools and Lua: $(1) the name, $(2) its variables' prefix,
+# bash, less, nano, zlib, mandoc, ALSA's, OpenSSL, apk-tools, Lua and
+# fastfetch: $(1) the name, $(2) its variables' prefix,
 # $(3) the file's suffix
 define tarball
 $(B)/dl/$(1)-$$($(2)_VER).$(3):
@@ -317,6 +323,7 @@ $(eval $(call tarball,alsa-tools,ALSA_TOOLS,tar.bz2))
 $(eval $(call tarball,openssl,OPENSSL,tar.gz))
 $(eval $(call tarball,apk-tools,APK,tar.gz))
 $(eval $(call tarball,lua,LUA,tar.gz))
+$(eval $(call tarball,fastfetch,FASTFETCH,tar.gz))
 
 # compiler-rt, and the CMake modules it shares with the rest of LLVM
 $(B)/%-$(LLVM_VER).src.tar.xz:
@@ -767,6 +774,28 @@ $(B)/htop-root/usr/bin/htop: $(HTOP)/.git/HEAD $(wildcard $(HTOP)/.git/refs/head
 	$(MAKE) -C $(B)/htop -j$(JOBS) >/dev/null
 	$(MAKE) -C $(B)/htop install DESTDIR=$(B)/htop-root >/dev/null
 
+# fastfetch, by CMake, on its own copy of yyjson, with none of the
+# libraries it can use for graphics, desktops, image logos and the like
+# (FF_OFF), which the board doesn't have; into build/fastfetch-root
+FF_OFF := IMAGE_LOGO LUA LIBZFS ZLIB VULKAN WAYLAND XCB_RANDR XRANDR DRM VADRM VAX11 VDPAU \
+	GIO DCONF EET DBUS SQLITE3 RPM EGL GLX OPENCL ELF
+FF := $(B)/fastfetch-$(FASTFETCH_VER)
+$(B)/fastfetch-root/usr/bin/fastfetch: $(B)/dl/fastfetch-$(FASTFETCH_VER).tar.gz $(LIBC)
+	rm -rf $(FF) $(B)/fastfetch-build $(B)/fastfetch-root
+	tar -C $(B) -xf $<
+	cmake -S $(FF) -B $(B)/fastfetch-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 \
+		-DCMAKE_C_COMPILER=clang$(LLVM_SUFFIX) -DCMAKE_C_COMPILER_TARGET=$(TRIPLE) \
+		-DCMAKE_SYSROOT=$(MR) -DCMAKE_C_FLAGS="$(TARGET) -resource-dir=$(RES) -include stdc-predef.h" \
+		-DCMAKE_EXE_LINKER_FLAGS="$(ULDFLAGS)" \
+		-DCMAKE_AR=$(shell command -v llvm-ar$(LLVM_SUFFIX)) \
+		-DCMAKE_RANLIB=$(shell command -v llvm-ranlib$(LLVM_SUFFIX)) \
+		-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+		-DBUILD_FLASHFETCH=OFF -DSET_TWEAK=OFF -DIS_MUSL=ON -DENABLE_LTO=OFF \
+		$(addprefix -DENABLE_,$(addsuffix =OFF,$(FF_OFF))) >/dev/null
+	ninja -C $(B)/fastfetch-build >/dev/null
+	DESTDIR=$(B)/fastfetch-root cmake --install $(B)/fastfetch-build >/dev/null
+
 # ---- Packages ----
 
 # The key packages and the index are signed with, kept out of the tree
@@ -1108,16 +1137,32 @@ $(P)/htop.stamp: $(B)/htop-root/usr/bin/htop
 	touch $@
 $(eval $(call package,htop,$(HTOP_PKGVER),r0,The interactive process viewer,GPL-2.0-or-later,https://htop.dev))
 
+# fastfetch, stripped, with its manual page, bash completion, presets and
+# licence (not fish's or zsh's completions); and Skink Max's settings for
+# it, fastfetch/config.jsonc, in /etc/xdg, where it looks after the user's
+# own: fastfetch/skinkmax.txt, the skink, for its logo
+$(P)/fastfetch.stamp: $(B)/fastfetch-root/usr/bin/fastfetch fastfetch/config.jsonc fastfetch/skinkmax.txt
+	rm -rf $(P)/fastfetch
+	mkdir -p $(P)/fastfetch/etc/xdg/fastfetch
+	cp -R $(B)/fastfetch-root/usr $(P)/fastfetch/
+	rm -r $(P)/fastfetch/usr/share/fish $(P)/fastfetch/usr/share/zsh
+	llvm-strip$(LLVM_SUFFIX) $(P)/fastfetch/usr/bin/fastfetch
+	cp fastfetch/config.jsonc $(P)/fastfetch/etc/xdg/fastfetch/
+	mkdir -p $(P)/fastfetch/usr/share/fastfetch/logos
+	cp fastfetch/skinkmax.txt $(P)/fastfetch/usr/share/fastfetch/logos/
+	touch $@
+$(eval $(call package,fastfetch,$(FASTFETCH_VER),r1,A system information tool,MIT,https://github.com/fastfetch-cli/fastfetch))
+
 # skinkmax: the system, as a package that needs all of the above; apk
 # upgrade brings all of them up to date
 SYSTEM := skinkmax-base skinkmax-kernel musl sinit sbase ubase dash bash ncurses libedit zlib \
 	openssl apk-tools iputils iproute2 openssh shadow sudo vim nano less mandoc ppp \
-	alsa-lib alsa-tools alsa-utils htop
+	alsa-lib alsa-tools alsa-utils htop fastfetch
 $(P)/skinkmax.stamp:
 	rm -rf $(P)/skinkmax
 	mkdir -p $(P)/skinkmax
 	touch $@
-$(eval $(call package,skinkmax,1,r1,Skink Max's system,GPL-2.0-only,,$(SYSTEM)))
+$(eval $(call package,skinkmax,1,r2,Skink Max's system,GPL-2.0-only,,$(SYSTEM)))
 
 # ---- Packages besides ----
 
