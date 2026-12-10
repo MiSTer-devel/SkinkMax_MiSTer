@@ -52,12 +52,13 @@
 #     built from the release matching Debian 12's clang-19
 #
 # Downloads are pinned: the kernel by its SHA-256 from kernel.org's
-# sha256sums.asc, OpenSBI, sinit, sbase, ubase, dash, pppd and Vim by
-# their commits (dash's, its v0.5.13.6 release; pppd's, v2.5.5; Vim's,
-# v9.2.1501), ncurses, libedit, iputils, iproute2, OpenSSH, shadow, sudo,
-# less, nano, zlib, mandoc, ALSA's, OpenSSL and apk-tools as below, compiler-rt and LLVM's CMake
-# modules by the SHA-256 of the release files whose signatures (LLVM's
-# release-keys.asc, Tobias Hieta's key) checked good.
+# sha256sums.asc; OpenSBI, sinit, sbase, ubase, dash, pppd, Vim, fbDOOM and
+# Chocolate Doom by their commits (dash's, its v0.5.13.6 release; pppd's,
+# v2.5.5; Vim's, v9.2.1501; Chocolate Doom's, 2.1.0); ncurses, libedit,
+# iputils, iproute2, OpenSSH, shadow, sudo, less, nano, zlib, mandoc,
+# ALSA's, OpenSSL, apk-tools and Lua as below; compiler-rt and LLVM's
+# CMake modules by the SHA-256 of the release files whose signatures
+# (LLVM's release-keys.asc, Tobias Hieta's key) checked good.
 # Everything builds with Clang and
 # LLVM's tools, version 15 or later (LLVM_SUFFIX picks one, -19 by default as
 # Debian 12 names them): riscv64-unknown-elf's linker can't link the kernel's
@@ -177,6 +178,12 @@ LUA_URL     := https://www.lua.org/ftp/lua-$(LUA_VER).tar.gz
 LUA_SHA     := 1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce
 PPP_URL      := https://github.com/ppp-project/ppp.git
 PPP_COMMIT   := 4dc474cacfa045d1ee1b10c388d8c864e3ed3b30
+# fbDOOM, and Chocolate Doom at its 2.1.0 release's commit, for the files
+# fbDOOM lacks
+FBDOOM_URL    := https://github.com/maximevince/fbDOOM.git
+FBDOOM_COMMIT := e52885ff8a4cba99586c33b09339a9a56a69c041
+CHOCO_URL     := https://github.com/chocolate-doom/chocolate-doom.git
+CHOCO_COMMIT  := d61a8018fd43137342a587b6e05a487e8c3a566b
 
 B   := $(abspath build)
 K   := $(B)/linux-$(KVER)
@@ -239,6 +246,8 @@ $(eval $(call clone,ubase,$(UBASE_URL),$(UBASE_COMMIT)))
 $(eval $(call clone,dash,$(DASH_URL),$(DASH_COMMIT)))
 $(eval $(call clone,ppp,$(PPP_URL),$(PPP_COMMIT)))
 $(eval $(call clone,vim,$(VIM_URL),$(VIM_COMMIT)))
+$(eval $(call clone,fbdoom,$(FBDOOM_URL),$(FBDOOM_COMMIT)))
+$(eval $(call clone,chocolate-doom,$(CHOCO_URL),$(CHOCO_COMMIT)))
 
 # ncurses and libedit, released as tarballs
 $(B)/dl/ncurses-$(NCURSES_VER).tar.gz:
@@ -780,6 +789,35 @@ $(B)/pkg/alsa-utils.stamp: $(B)/alsa-utils-root/usr/bin/aplay
 	touch $@
 $(eval $(call package,alsa-utils,$(ALSA_UTILS_VER)-r0,ALSA's utilities,GPL-2.0-or-later,https://www.alsa-project.org))
 
+# fbDOOM, Doom on the framebuffer, cut down from Chocolate Doom: on a clean
+# checkout of its commit, Chocolate Doom 2.1.0's OPL library, midifile.c
+# and mus2mid.c, which it lacks, as released; then patches/fbdoom, which
+# put its music on the OPL3, its sound effects through ALSA, its picture
+# and keyboard on the framebuffer and a virtual terminal, with no SDL
+FBDOOM_CHOCO := opl/opl.c opl/opl.h opl/opl_internal.h opl/opl_queue.c opl/opl_queue.h \
+	opl/opl_timer.c opl/opl_timer.h src/midifile.c src/midifile.h src/mus2mid.c src/mus2mid.h
+
+$(B)/fbdoom/.patched: $(B)/fbdoom/.cloned $(B)/chocolate-doom/.cloned $(wildcard patches/fbdoom/*.patch)
+	git -C $(B)/fbdoom checkout -q -- .
+	git -C $(B)/fbdoom clean -fdxq -e .cloned
+	cp $(addprefix $(B)/chocolate-doom/,$(FBDOOM_CHOCO)) $(B)/fbdoom/fbdoom/
+	for p in $(sort $(wildcard patches/fbdoom/*.patch)); do \
+		git -C $(B)/fbdoom apply $(CURDIR)/$$p || exit 1; done
+	touch $@
+
+$(B)/fbdoom/fbdoom/fbdoom: $(B)/fbdoom/.patched $(MR)/usr/lib/libasound.so
+	$(MAKE) -C $(B)/fbdoom/fbdoom -j$(JOBS) CC="$(UCC) $(ULDFLAGS) -Qunused-arguments" >/dev/null
+
+# fbdoom, stripped. No game data: it looks for an IWAD in ., DOOMWADDIR,
+# DOOMWADPATH, /usr/share/games/doom and /usr/local/share/games/doom
+$(B)/pkg/fbdoom.stamp: $(B)/fbdoom/fbdoom/fbdoom
+	rm -rf $(B)/pkg/fbdoom
+	mkdir -p $(B)/pkg/fbdoom/usr/bin
+	cp $(B)/fbdoom/fbdoom/fbdoom $(B)/pkg/fbdoom/usr/bin/
+	llvm-strip$(LLVM_SUFFIX) $(B)/pkg/fbdoom/usr/bin/fbdoom
+	touch $@
+$(eval $(call package,fbdoom,0_git20261021-r1,Doom on the framebuffer with its music on the OPL3,GPL-2.0-or-later,https://github.com/maximevince/fbDOOM))
+
 # Lua: lua and luac, stripped, their manual pages, and the empty
 # directories its modules go in
 $(B)/pkg/lua.stamp: $(B)/lua-root/usr/bin/lua
@@ -1049,7 +1087,8 @@ clean:
 		$(APK_SRC) $(B)/apk-build $(B)/apk-root $(B)/apk-host $(B)/pkg $(B)/repo $(B)/lua-host \
 		$(B)/lua-$(LUA_VER) $(B)/lua-root
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
-	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.patched $(B)/ubase/.built $(B)/dash/.patched
+	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.patched $(B)/ubase/.built $(B)/dash/.patched \
+		$(B)/fbdoom/.patched
 
 # ---- The card ----
 

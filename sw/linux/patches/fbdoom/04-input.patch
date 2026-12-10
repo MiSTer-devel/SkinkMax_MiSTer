@@ -1,0 +1,394 @@
+The keyboard on the console Doom is started from, in graphics mode with
+raw keycodes (K_MEDIUMRAW), which needs no root; started from elsewhere,
+over SSH say, it takes a free virtual terminal (VT_OPENQRY) and switches
+to it, which does. Keys are mapped as Chocolate Doom 2.1.0 maps them;
+I_ShutdownConsole puts the terminal back, at exit. Backspace no longer
+quits. Fire is right Ctrl and use is the space bar, Doom's own keys.
+
+diff --git a/fbdoom/i_input_tty.c b/fbdoom/i_input_tty.c
+index 95e1b60..a2f19e0 100644
+--- a/fbdoom/i_input_tty.c
++++ b/fbdoom/i_input_tty.c
+@@ -28,6 +28,10 @@
+ #include <sys/ioctl.h>
+ #include <linux/keyboard.h>
+ #include <linux/kd.h>
++#include <linux/vt.h>
++#include <errno.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
+ 
+ #include "config.h"
+ #include "deh_str.h"
+@@ -53,7 +57,9 @@ int vanilla_keyboard_mapping = 1;
+ 
+ static int shiftdown = 0;
+ 
+-// Lookup table for mapping AT keycodes to their doom keycode
++// Lookup table for mapping Linux keycodes (the console's K_MEDIUMRAW) to
++// their doom keycode. Skink Max: every key Chocolate Doom 2.1.0 maps, as it
++// maps them; Ctrl fires and Space uses, as in DOS Doom
+ static const char at_to_doom[] =
+ {
+     /* 0x00 */ 0x00,
+@@ -85,7 +91,7 @@ static const char at_to_doom[] =
+     /* 0x1a */ '[',
+     /* 0x1b */ ']',
+     /* 0x1c */ KEY_ENTER,
+-    /* 0x1d */ KEY_FIRE, /* KEY_RCTRL, */
++    /* 0x1d */ KEY_RCTRL,
+     /* 0x1e */ 'a',
+     /* 0x1f */ 's',
+     /* 0x20 */ 'd',
+@@ -112,8 +118,8 @@ static const char at_to_doom[] =
+     /* 0x35 */ '/',
+     /* 0x36 */ KEY_RSHIFT,
+     /* 0x37 */ KEYP_MULTIPLY,
+-    /* 0x38 */ KEY_LALT,
+-    /* 0x39 */ KEY_USE,
++    /* 0x38 */ KEY_RALT,
++    /* 0x39 */ ' ',
+     /* 0x3a */ KEY_CAPSLOCK,
+     /* 0x3b */ KEY_F1,
+     /* 0x3c */ KEY_F2,
+@@ -126,25 +132,25 @@ static const char at_to_doom[] =
+     /* 0x43 */ KEY_F9,
+     /* 0x44 */ KEY_F10,
+     /* 0x45 */ KEY_NUMLOCK,
+-    /* 0x46 */ 0x0,
+-    /* 0x47 */ 0x0, /* 47 (Keypad-7/Home) */
+-    /* 0x48 */ 0x0, /* 48 (Keypad-8/Up) */
+-    /* 0x49 */ 0x0, /* 49 (Keypad-9/PgUp) */
+-    /* 0x4a */ 0x0, /* 4a (Keypad--) */
+-    /* 0x4b */ 0x0, /* 4b (Keypad-4/Left) */
+-    /* 0x4c */ 0x0, /* 4c (Keypad-5) */
+-    /* 0x4d */ 0x0, /* 4d (Keypad-6/Right) */
+-    /* 0x4e */ 0x0, /* 4e (Keypad-+) */
+-    /* 0x4f */ 0x0, /* 4f (Keypad-1/End) */
+-    /* 0x50 */ 0x0, /* 50 (Keypad-2/Down) */
+-    /* 0x51 */ 0x0, /* 51 (Keypad-3/PgDn) */
+-    /* 0x52 */ 0x0, /* 52 (Keypad-0/Ins) */
+-    /* 0x53 */ 0x0, /* 53 (Keypad-./Del) */
++    /* 0x46 */ KEY_SCRLCK,
++    /* 0x47 */ KEYP_7,
++    /* 0x48 */ KEYP_8,
++    /* 0x49 */ KEYP_9,
++    /* 0x4a */ KEYP_MINUS,
++    /* 0x4b */ KEYP_4,
++    /* 0x4c */ KEYP_5,
++    /* 0x4d */ KEYP_6,
++    /* 0x4e */ KEYP_PLUS,
++    /* 0x4f */ KEYP_1,
++    /* 0x50 */ KEYP_2,
++    /* 0x51 */ KEYP_3,
++    /* 0x52 */ KEYP_0,
++    /* 0x53 */ KEYP_PERIOD,
+     /* 0x54 */ 0x0, /* 54 (Alt-SysRq) on a 84+ key keyboard */
+     /* 0x55 */ 0x0,
+     /* 0x56 */ 0x0,
+-    /* 0x57 */ 0x0,
+-    /* 0x58 */ 0x0,
++    /* 0x57 */ KEY_F11,
++    /* 0x58 */ KEY_F12,
+     /* 0x59 */ 0x0,
+     /* 0x5a */ 0x0,
+     /* 0x5b */ 0x0,
+@@ -152,30 +158,30 @@ static const char at_to_doom[] =
+     /* 0x5d */ 0x0,
+     /* 0x5e */ 0x0,
+     /* 0x5f */ 0x0,
+-    /* 0x60 */ 0x0,
+-    /* 0x61 */ 0x0,
+-    /* 0x62 */ 0x0,
+-    /* 0x63 */ 0x0,
+-    /* 0x64 */ 0x0,
++    /* 0x60 */ KEYP_ENTER,
++    /* 0x61 */ KEY_RCTRL,
++    /* 0x62 */ KEYP_DIVIDE,
++    /* 0x63 */ KEY_PRTSCR,
++    /* 0x64 */ KEY_RALT,
+     /* 0x65 */ 0x0,
+-    /* 0x66 */ 0x0,
++    /* 0x66 */ KEY_HOME,
+     /* 0x67 */ KEY_UPARROW,
+-    /* 0x68 */ 0x0,
++    /* 0x68 */ KEY_PGUP,
+     /* 0x69 */ KEY_LEFTARROW,
+     /* 0x6a */ KEY_RIGHTARROW,
+-    /* 0x6b */ 0x0,
++    /* 0x6b */ KEY_END,
+     /* 0x6c */ KEY_DOWNARROW,
+-    /* 0x6d */ 0x0,
+-    /* 0x6e */ 0x0,
+-    /* 0x6f */ 0x0,
++    /* 0x6d */ KEY_PGDN,
++    /* 0x6e */ KEY_INS,
++    /* 0x6f */ KEY_DEL,
+     /* 0x70 */ 0x0,
+     /* 0x71 */ 0x0,
+     /* 0x72 */ 0x0,
+     /* 0x73 */ 0x0,
+     /* 0x74 */ 0x0,
+-    /* 0x75 */ 0x0,
++    /* 0x75 */ KEYP_EQUALS,
+     /* 0x76 */ 0x0,
+-    /* 0x77 */ 0x0,
++    /* 0x77 */ KEY_PAUSE,
+     /* 0x78 */ 0x0,
+     /* 0x79 */ 0x0,
+     /* 0x7a */ 0x0,
+@@ -251,111 +257,92 @@ int tty_is_kbd(int fd)
+     }
+ }
+ 
++// Skink Max: Doom runs on the console it's started from, as a game on a
++// console does: its keyboard read raw and its screen left to the
++// framebuffer (KD_GRAPHICS). That needs no root: a user may set the modes
++// of their own terminal. Started from elsewhere, over SSH say, Doom takes
++// the first free virtual terminal and switches to it, as X does, which
++// needs root. All of it is put back as Doom exits (I_AtExit), or on a
++// fatal signal (i_video_fbdev.c).
++
++static int kb = -1;         /* the terminal's file descriptor */
++static int old_vt = -1;     /* the terminal that was showing, if Doom
++                               switched */
+ static int old_mode = -1;
+ static struct termios old_term;
+-static int kb = -1; /* keyboard file descriptor */
+ 
+-void kbd_shutdown(void)
++void I_ShutdownConsole(void)
+ {
+-    /* Shut down nicely. */
++    if (kb < 0)
++        return;
+ 
+-    printf("Cleaning up.\n");
+-    fflush(stdout);
+-
+-    printf("Exiting normally.\n");
+-    if (old_mode != -1) {
++    ioctl(kb, KDSETMODE, KD_TEXT);
++    if (old_mode != -1)
+         ioctl(kb, KDSKBMODE, old_mode);
+-        tcsetattr(kb, 0, &old_term);
++    tcsetattr(kb, TCSANOW, &old_term);
++    if (old_vt > 0) {
++        ioctl(kb, VT_ACTIVATE, old_vt);
++        ioctl(kb, VT_WAITACTIVE, old_vt);
+     }
+-
+-    if (kb > 3)
+-        close(kb);
+-
+-    exit(0);
++    close(kb);
++    kb = -1;
+ }
+ 
+-static int kbd_init(void)
++static void kbd_init(void)
+ {
+     struct termios new_term;
+-    char *files_to_try[] = {"/dev/tty", "/dev/tty0", "/dev/console", NULL};
+-    int i;
+-    int flags;
+-    int found = 0;
+-
+-    /* First we need to find a file descriptor that represents the
+-       system's keyboard. This should be /dev/tty, /dev/console,
+-       stdin, stdout, or stderr. We'll try them in that order.
+-       If none are acceptable, we're probably not being run
+-       from a VT. */
+-    for (i = 0; files_to_try[i] != NULL; i++) {
+-        /* Try to open the file. */
+-        kb = open(files_to_try[i], O_RDONLY);
+-        if (kb < 0) continue;
+-        /* See if this is valid for our purposes. */
+-        if (tty_is_kbd(kb)) {
+-            printf("Using keyboard on %s.\n", files_to_try[i]);
+-            found = 1;
+-            break;
+-        }
+-        close(kb);
+-    }
+-
+-    /* If those didn't work, not all is lost. We can try the
+-       3 standard file descriptors, in hopes that one of them
+-       might point to a console. This is not especially likely. */
+-    if (files_to_try[i] == NULL) {
+-        for (kb = 0; kb < 3; kb++) {
+-            if (tty_is_kbd(i)) {
+-                found = 1;
+-                break;
+-            }
+-        }
+-    }
+-
+-    if (!found) {
+-        printf("Unable to find a file descriptor associated with "\
+-                "the keyboard.\n" \
+-                "Perhaps you're not using a virtual terminal?\n");
+-        return 1;
+-    }
+-
+-    /* Find the keyboard's mode so we can restore it later. */
+-    if (ioctl(kb, KDGKBMODE, &old_mode) != 0) {
+-        printf("Unable to query keyboard mode.\n");
+-        kbd_shutdown();
+-    }
+-
+-    /* Adjust the terminal's settings. In particular, disable
+-       echoing, signal generation, and line buffering. Any of
+-       these could cause trouble. Save the old settings first. */
+-    if (tcgetattr(kb, &old_term) != 0) {
+-        printf("Unable to query terminal settings.\n");
+-        kbd_shutdown();
++    struct vt_stat vts;
++    struct stat st;
++    char name[16];
++    int tty0, vt = -1;
++
++    if (ioctl(0, KDGKBMODE, &old_mode) == 0 && fstat(0, &st) == 0) {
++        /* Started from a console: its own descriptor, as login's open
++           belongs to root. Nothing to switch, as it's showing. */
++        kb = fcntl(0, F_DUPFD_CLOEXEC, 3);
++        if (kb < 0)
++            I_Error("I_InitInput: %s", strerror(errno));
++        M_snprintf(name, sizeof(name), "/dev/tty%u", minor(st.st_rdev));
++    } else {
++        tty0 = open("/dev/tty0", O_RDWR | O_NOCTTY | O_CLOEXEC);
++        if (tty0 < 0)
++            I_Error("I_InitInput: not on a console, and /dev/tty0: %s", strerror(errno));
++        if (ioctl(tty0, VT_GETSTATE, &vts) < 0 || ioctl(tty0, VT_OPENQRY, &vt) < 0 || vt < 1)
++            I_Error("I_InitInput: no free virtual terminal: %s", strerror(errno));
++        close(tty0);
++
++        M_snprintf(name, sizeof(name), "/dev/tty%d", vt);
++        kb = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
++        if (kb < 0)
++            I_Error("I_InitInput: %s: %s", name, strerror(errno));
++        if (ioctl(kb, KDGKBMODE, &old_mode) != 0)
++            I_Error("I_InitInput: %s isn't a virtual terminal", name);
++        old_vt = vts.v_active;
+     }
+-
++    if (tcgetattr(kb, &old_term) != 0)
++        I_Error("I_InitInput: %s: %s", name, strerror(errno));
++    I_AtExit(I_ShutdownConsole, true);
++
++    if (vt > 0 && (ioctl(kb, VT_ACTIVATE, vt) != 0 || ioctl(kb, VT_WAITACTIVE, vt) != 0))
++        I_Error("I_InitInput: can't switch to %s: %s", name, strerror(errno));
++    if (ioctl(kb, KDSETMODE, KD_GRAPHICS) != 0)
++        I_Error("I_InitInput: can't put %s in graphics mode: %s", name, strerror(errno));
++
++    /* No echoing, signals or line buffering, and reads that return at
++       once (VMIN and VTIME 0, not O_NONBLOCK, which the shell's
++       descriptor shares); the keyboard's keycodes, raw, with each key's
++       presses and releases */
+     new_term = old_term;
+     new_term.c_iflag = 0;
+     new_term.c_lflag &= ~(ECHO | ICANON | ISIG);
++    new_term.c_cc[VMIN] = 0;
++    new_term.c_cc[VTIME] = 0;
++    tcsetattr(kb, TCSAFLUSH, &new_term);
+ 
+-    /* TCSAFLUSH discards unread input before making the change.
+-       A good idea. */
+-    if (tcsetattr(kb, TCSAFLUSH, &new_term) != 0) {
+-        printf("Unable to change terminal settings.\n");
+-    }
+-    
+-    /* Put the keyboard in mediumraw mode. */
+-    if (ioctl(kb, KDSKBMODE, K_MEDIUMRAW) != 0) {
+-        printf("Unable to set mediumraw mode.\n");
+-        kbd_shutdown();
+-    }
+-
+-    /* Put in non-blocking mode */
+-    flags = fcntl(kb, F_GETFL, 0);
+-    fcntl(kb, F_SETFL, flags | O_NONBLOCK);
++    if (ioctl(kb, KDSKBMODE, K_MEDIUMRAW) != 0)
++        I_Error("I_InitInput: can't read %s's keyboard raw: %s", name, strerror(errno));
+ 
+-    printf("Ready to read keycodes. Press Backspace to exit.\n");
+-
+-    return 0;
++    printf("I_InitInput: on %s\n", name);
+ }
+ 
+ int kbd_read(int *pressed, unsigned char *key)
+@@ -366,7 +353,8 @@ int kbd_read(int *pressed, unsigned char *key)
+         return 0;
+     }
+ 
+-    *pressed = (data & 0x80) == 0x80;
++    /* Bit 7 set: released */
++    *pressed = (data & 0x80) == 0;
+     *key = data & 0x7F;
+ 
+     /* Print the keycode. The top bit is the pressed/released
+@@ -436,16 +424,11 @@ void I_GetEvent(void)
+     
+     while (kbd_read(&pressed, &key))
+     {
+-        if (key == 0x0E) {
+-            kbd_shutdown();
+-            I_Quit();
+-        }
+-
+         UpdateShiftStatus(pressed, key);
+ 
+         // process event
+         
+-        if (!pressed)
++        if (pressed)
+         {
+             // data1 has the key pressed, data2 has the character
+             // (shift-translated, etc)
+@@ -475,7 +458,6 @@ void I_GetEvent(void)
+             {
+                 D_PostEvent(&event);
+             }
+-            break;
+         }
+     }
+ 
+diff --git a/fbdoom/i_input_tty.h b/fbdoom/i_input_tty.h
+index 541b419..c93e60b 100644
+--- a/fbdoom/i_input_tty.h
++++ b/fbdoom/i_input_tty.h
+@@ -1,4 +1,4 @@
+ #ifndef __I_INPUT_TTY__
+ #define __I_INPUT_TTY__
+-void kbd_shutdown(void);
++void I_ShutdownConsole(void);
+ #endif /* #ifndef __I_INPUT_TTY__ */
+\ No newline at end of file
+diff --git a/fbdoom/m_controls.c b/fbdoom/m_controls.c
+index f0ffa01..a5e83d0 100644
+--- a/fbdoom/m_controls.c
++++ b/fbdoom/m_controls.c
+@@ -32,8 +32,8 @@ int key_up = KEY_UPARROW;
+ int key_down = KEY_DOWNARROW; 
+ int key_strafeleft = KEY_STRAFE_L;
+ int key_straferight = KEY_STRAFE_R;
+-int key_fire = KEY_FIRE;
+-int key_use = KEY_USE;
++int key_fire = KEY_RCTRL;
++int key_use = ' ';
+ int key_strafe = KEY_RALT;
+ int key_speed = KEY_RSHIFT; 
+ 
+diff --git a/fbdoom/m_menu.c b/fbdoom/m_menu.c
+index ce8e3f8..4325fc8 100644
+--- a/fbdoom/m_menu.c
++++ b/fbdoom/m_menu.c
+@@ -1142,7 +1142,6 @@ void M_QuitResponse(int key)
+ 	I_WaitVBL(105);
+     }
+     I_Quit ();
+-    kbd_shutdown();
+ }
+ 
+ 
