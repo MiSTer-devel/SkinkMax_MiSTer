@@ -8,8 +8,8 @@
 //   FIFOs each way.
 // - The card engine: whole SD commands, and blocks of data in and out of
 //   two buffers, in SPI mode (SD Physical Layer Simplified Specification,
-//   chapter 7), so Linux's driver (sw/linux/skinkmax_sd.c) handles a
-//   block, not a byte, at a time.
+//   chapter 7), so Linux's driver (skinkmax-os's
+//   linux/kernel/skinkmax_sd.c) handles a block, not a byte, at a time.
 //
 // The byte path's registers:
 //

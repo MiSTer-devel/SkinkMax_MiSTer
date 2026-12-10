@@ -81,7 +81,7 @@ wire  [7:0] R, G, B;
 reg  [32:0] timestamp = 0;
 wire        kbd_clk_in, kbd_dat_in, kbd_clk_out, kbd_dat_out;
 // The serial port, its pins joined to each other: TX to RX, RTS to CTS,
-// DTR to DSR (sw/uarttest)
+// DTR to DSR (skinkmax-os's uarttest)
 wire        uart_txd, uart_rts_n, uart_dtr_n;
 reg  [24:0] ps2_mouse = 0;
 reg  [15:0] ps2_mouse_ext = 0;

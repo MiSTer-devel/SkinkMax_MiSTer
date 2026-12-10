@@ -150,7 +150,8 @@ always @(negedge txd) begin
 	end
 end
 
-// The pins joined to each other, as sim/tb_soc.sv has them for sw/uarttest
+// The pins joined to each other, as sim/tb_soc.sv has them for
+// skinkmax-os's uarttest
 bit loop_pins = 0;
 always @(txd or rts_n or dtr_n) if (loop_pins) begin
 	rxd = txd;
@@ -540,7 +541,7 @@ initial begin
 	check($sformatf("loopback: 5 back (%0d), 0xA5 (%02x), none out (%0d)", z, y, got.size()),
 	      z == 5 && y == 8'hA5 && got.size() == 0);
 
-	// ---- The pins joined: sw/uarttest's own run, rate after rate ----
+	// ---- The pins joined: skinkmax-os's uarttest's own run, rate after rate ----
 	f_bits = 8; f_par = 0; f_stop = 1;
 	setup(54, 8'h03, 8'h87, 8'h2B);
 	loop_pins = 1;

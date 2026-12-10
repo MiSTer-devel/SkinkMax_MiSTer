@@ -2,8 +2,9 @@
 # Builds the Verilator model of skinkmax_soc and its surroundings
 # (sim/tb_soc.sv) once, and runs a program on it.
 #   sim/run.sh program.rom [clk_sys cycle limit]
-# The program is a simulation build (make SIM=1) of one of sw/'s tests, as
-# sw/devtest/build-sim/boot1.rom. Frames go to sim/frames.
+# The program is a simulation build (make SIM=1) of one of skinkmax-os's
+# bare-metal tests, as ../skinkmax-os/devtest/build-sim/boot1.rom. Frames
+# go to sim/frames.
 #
 #   TRACE_IO=1   a separate model that prints every uncached access
 #   DELAYS=fast  the SDRAM board's delays at the short end of the window the

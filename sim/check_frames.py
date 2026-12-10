@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Checks the frames sim/run.sh wrote while running sw/fbtest's simulation build.
+"""Checks the frames sim/run.sh wrote while running fbtest's simulation build
+(skinkmax-os's fbtest/build-sim/boot1.rom).
 
-    sim/check_frames.py [sim/frames]
+    sim/check_frames.py SKINKMAX_OS [sim/frames]
 
-Each test card is drawn here from its description (sw/fbtest/main.c's
-opening comment), turned into the screen's colours by the rules in
-rtl/skinkmax_video.sv's register notes, and placed as the video registers
-place it (doubled, centred), and every pixel of the frame is compared:
+SKINKMAX_OS is the software's repository, skinkmax-os, whose lib/ has the
+font fbtest draws its text in. Each test card is drawn here from its
+description (fbtest/main.c's opening comment), turned into the screen's
+colours by the rules in rtl/skinkmax_video.sv's register notes, and placed
+as the video registers place it (doubled, centred), and every pixel of the
+frame is compared:
 
   * XRGB8888: the colour as it is
   * RGB565: each field widened to 8 bits by repeating its top bits
@@ -49,14 +52,14 @@ CARDS = [
 ]
 
 
-def font():
-    src = (ROOT / "sw/lib/font8x8_basic.h").read_text()
+def font(skinkmax_os):
+    src = (skinkmax_os / "lib/font8x8_basic.h").read_text()
     rows = re.findall(r"\{\s*((?:0x[0-9A-Fa-f]{2},?\s*){8})\}", src)
     assert len(rows) == 128, len(rows)
     return [[int(v, 16) for v in r.replace(",", " ").split()] for r in rows]
 
 
-FONT = font()
+FONT = None
 
 
 def palette():
@@ -149,7 +152,11 @@ def wrong(a, b):
 
 
 def main():
-    d = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "sim/frames"
+    global FONT
+    if len(sys.argv) < 2:
+        sys.exit(f"usage: {sys.argv[0]} SKINKMAX_OS [sim/frames]")
+    FONT = font(pathlib.Path(sys.argv[1]))
+    d = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "sim/frames"
     frames = [(p.name, read_ppm(p)) for p in sorted(d.glob("frame_*.ppm"))]
     expected = [
         (name, on_screen(card(name, fmt, 320 if dbl else 640, lines), dbl)) for name, fmt, dbl, lines in CARDS

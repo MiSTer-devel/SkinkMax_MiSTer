@@ -1,9 +1,10 @@
 // Skink Max: the random number generator. The noise is ring oscillators
 // (skinkmax_rng_noise), one bit a clock; this checks it with the two health
 // tests of NIST SP 800-90B (section 4.4) and folds it into 64-bit words in a
-// queue. Linux's driver is ours (sw/linux/skinkmax_rng.c), under the
-// kernel's hw_random, which seeds and keeps feeding the kernel's own
-// generator; the kernel's generator, not this, is what programs get.
+// queue. Linux's driver is ours (skinkmax-os's
+// linux/kernel/skinkmax_rng.c), under the kernel's hw_random, which seeds
+// and keeps feeding the kernel's own generator; the kernel's generator,
+// not this, is what programs get.
 //
 // The registers, 64-bit:
 //
