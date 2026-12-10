@@ -1,0 +1,6 @@
+#!/bin/sh
+# Turns the machine off: sinit, sent SIGUSR1, runs /bin/rc.shutdown
+# poweroff, as morpheus's poweroff has it (git.2f30.org/fs, bin/poweroff).
+# Root's to run.
+
+/bin/kill -s USR1 1

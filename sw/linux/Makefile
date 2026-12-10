@@ -35,7 +35,8 @@
 #     shell people log in to, as on Debian; suckless's ubase
 #     and sbase have the commands, sbase's where both have one (dd, mknod),
 #     and their manual pages. getty and login (ubase's) on the console. Our
-#     files are in root/: rc.init and rc.shutdown, and /etc. /sbin/bootlog
+#     files are in root/: rc.init and rc.shutdown, reboot and poweroff
+#     (which signal sinit to run rc.shutdown), and /etc. /sbin/bootlog
 #     (bootlog.c), which rc.init runs, puts the kernel's log and the DDR3
 #     port's counters in the bring-up log. pppd makes the network's link
 #     to the MiSTer over the serial port, after /sbin/pppfresh (pppfresh.c)
@@ -834,7 +835,7 @@ $(P)/skinkmax-base.stamp: $(ROOT_FILES) $(B)/bootlog $(B)/pppfresh
 	chmod 600 $(P)/skinkmax-base/etc/shadow
 	chmod 700 $(P)/skinkmax-base/root
 	touch $@
-$(eval $(call package,skinkmax-base,1,r1,Skink Max's directories and settings,GPL-2.0-only,))
+$(eval $(call package,skinkmax-base,1,r2,Skink Max's directories and settings,GPL-2.0-only,))
 
 # skinkmax-kernel: SKINKMAX.BIN, OpenSBI with the device tree and Linux, in
 # /boot, the card's FAT32 partition, which the boot loader loads it from
