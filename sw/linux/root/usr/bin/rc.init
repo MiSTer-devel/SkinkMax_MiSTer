@@ -18,12 +18,16 @@ mkdir -p /dev/pts
 mount -a
 
 # The kernel makes every device root's alone (0600, no udev). The
-# framebuffer goes to group video and the sound devices, ALSA's and the
-# OPL3's, to group audio, so their members can use them.
+# framebuffer goes to group video, the sound devices, ALSA's and the
+# OPL3's, to group audio, and the input devices (the mouse, the pads and
+# the keyboard's events) to group input, as udev's rules give them, so
+# their members can use them.
 chgrp video /dev/fb0
 chmod 660 /dev/fb0
 chgrp audio /dev/snd/* /dev/opl3
 chmod 660 /dev/snd/* /dev/opl3
+chgrp input /dev/input/*
+chmod 660 /dev/input/*
 
 # The system's name, from /etc/hostname: its first line that isn't a
 # comment (hostname(5)).

@@ -3,3 +3,4 @@ sshd:x:74:
 wheel:x:10:
 video:x:44:
 audio:x:29:
+input:x:23:
