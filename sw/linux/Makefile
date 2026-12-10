@@ -47,9 +47,9 @@
 #     shadow's useradd and the other tools for accounts and groups; sudo,
 #     for the wheel group. Vim (vi too) and nano; less; mandoc's man, with
 #     zlib, which it links. ALSA's library and utilities, and sbiload.
-#     apk-tools' apk, the package manager, on OpenSSL's libraries. Each of
-#     these is a package, and the root filesystem is what apk installs from
-#     them.
+#     htop, from the checkout in $(HTOP) (~/htop by default). apk-tools'
+#     apk, the package manager, on OpenSSL's libraries. Each of these is a
+#     package, and the root filesystem is what apk installs from them.
 #   musl, from the checkout in $(MUSL) (~/musl by default), built out of its
 #     tree; its compiler runtime is LLVM's compiler-rt builtins (no libgcc),
 #     built from the release matching Debian 12's clang-19
@@ -87,6 +87,7 @@ SHA_compiler-rt := c12b6e764202c615c1a3af9a13d477846878757ae0e29e5f8979215a6958f
 SHA_cmake       := 11c5a28f90053b0c43d0dec3d0ad579347fc277199c005206b963c19aae514e3
 
 MUSL ?= $(HOME)/musl
+HTOP ?= $(HOME)/htop
 
 SINIT_URL    := https://git.suckless.org/sinit
 SINIT_COMMIT := 28c44b6b94a870f2942c37f9cfbae8b770595712
@@ -751,6 +752,20 @@ $(APK_HOST): $(APK_SRC)/meson.build $(HOST_LUA)
 	meson setup $(B)/apk-host $(APK_SRC) $(APK_OPTS) >/dev/null
 	ninja -C $(B)/apk-host src/apk >/dev/null
 
+# htop, from the checkout in $(HTOP) (~/htop by default): its commit,
+# cloned into build/htop, so the checkout's own tree is left as it is; on
+# ncurses, with what its configure finds in the sysroot; into
+# build/htop-root
+$(B)/htop-root/usr/bin/htop: $(HTOP)/.git/HEAD $(wildcard $(HTOP)/.git/refs/heads/*) \
+    $(MR)/usr/lib/libncursesw.so
+	rm -rf $(B)/htop $(B)/htop-root
+	git clone -q $(HTOP) $(B)/htop
+	cd $(B)/htop && ./autogen.sh >/dev/null 2>&1
+	cd $(B)/htop && ./configure --host=riscv64-linux-musl --prefix=/usr CC="$(UCCL)" CFLAGS=-O2 \
+		AR=llvm-ar$(LLVM_SUFFIX) RANLIB=llvm-ranlib$(LLVM_SUFFIX) >/dev/null
+	$(MAKE) -C $(B)/htop -j$(JOBS) >/dev/null
+	$(MAKE) -C $(B)/htop install DESTDIR=$(B)/htop-root >/dev/null
+
 # ---- Packages ----
 
 # The key packages and the index are signed with, kept out of the tree
@@ -1076,11 +1091,22 @@ $(P)/alsa-utils.stamp: $(B)/alsa-utils-root/usr/bin/aplay
 	touch $@
 $(eval $(call package,alsa-utils,$(ALSA_UTILS_VER),r1,ALSA's utilities,GPL-2.0-or-later,https://www.alsa-project.org))
 
+# htop, and its manual page
+HTOP_PKGVER = $(shell git -C $(HTOP) describe --tags --abbrev=0)_git$(shell git -C $(HTOP) log -1 --format=%cd --date=format:%Y%m%d)
+$(P)/htop.stamp: $(B)/htop-root/usr/bin/htop
+	rm -rf $(P)/htop
+	mkdir -p $(P)/htop/usr/bin $(P)/htop/usr/share/man/man1
+	cp $(B)/htop-root/usr/bin/htop $(P)/htop/usr/bin/
+	cp $(B)/htop-root/usr/share/man/man1/htop.1 $(P)/htop/usr/share/man/man1/
+	llvm-strip$(LLVM_SUFFIX) $(P)/htop/usr/bin/htop
+	touch $@
+$(eval $(call package,htop,$(HTOP_PKGVER),r0,The interactive process viewer,GPL-2.0-or-later,https://htop.dev))
+
 # skinkmax: the system, as a package that needs all of the above; apk
 # upgrade brings all of them up to date
 SYSTEM := skinkmax-base skinkmax-kernel musl sinit sbase ubase dash bash ncurses libedit zlib \
 	openssl apk-tools iputils iproute2 openssh shadow sudo vim nano less mandoc ppp \
-	alsa-lib alsa-tools alsa-utils
+	alsa-lib alsa-tools alsa-utils htop
 $(P)/skinkmax.stamp:
 	rm -rf $(P)/skinkmax
 	mkdir -p $(P)/skinkmax
@@ -1295,6 +1321,7 @@ clean:
 		$(B)/openssl-$(OPENSSL_VER) $(B)/openssl-root \
 		$(APK_SRC) $(B)/apk-build $(B)/apk-root $(B)/apk-host $(B)/pkg $(B)/repo $(B)/lua-host \
 		$(B)/lua-$(LUA_VER) $(B)/lua-root
+	rm -rf $(B)/htop $(B)/htop-root
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
 	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.patched $(B)/ubase/.built $(B)/dash/.patched \
 		$(B)/fbdoom/.patched
