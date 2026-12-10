@@ -195,6 +195,9 @@ FBDOOM_URL    := https://github.com/maximevince/fbDOOM.git
 FBDOOM_COMMIT := e52885ff8a4cba99586c33b09339a9a56a69c041
 CHOCO_URL     := https://github.com/chocolate-doom/chocolate-doom.git
 CHOCO_COMMIT  := d61a8018fd43137342a587b6e05a487e8c3a566b
+# JFDuke3D, whose submodules (jfbuild, jfmact, jfaudiolib) it pins itself
+DUKE3D_URL    := https://github.com/jonof/jfduke3d.git
+DUKE3D_COMMIT := 55c5f9592d2a78e427a2bbdb13ce3c4c9ccf6f04
 
 B   := $(abspath build)
 K   := $(B)/linux-$(KVER)
@@ -1205,6 +1208,43 @@ $(B)/pkg/fbdoom.stamp: $(B)/fbdoom/fbdoom/fbdoom
 	touch $@
 $(eval $(call package,fbdoom,0_git20261021,r3,Doom on the framebuffer with its music on the OPL3,GPL-2.0-or-later,https://github.com/maximevince/fbDOOM))
 
+# Duke Nukem 3D: JFDuke3D, its software renderer, with patches/duke3d's
+# Skink Max layer (from czduke's) in place of SDL: the picture on the
+# framebuffer, the keyboard from the virtual terminal, the mouse from its
+# event device, the sound effects through ALSA. No music yet. No game data:
+# the player's own goes in ~/duke3d, with the game's configuration, saves
+# and log
+$(B)/duke3d/.cloned:
+	rm -rf $(B)/duke3d
+	git clone -q $(DUKE3D_URL) $(B)/duke3d
+	git -C $(B)/duke3d checkout -q $(DUKE3D_COMMIT)
+	git -C $(B)/duke3d submodule -q update --init
+	touch $@
+
+# patches/duke3d's for JFDuke3D itself, patches/duke3d/<submodule>'s for
+# its submodules
+DUKE3D_SUBS := jfbuild jfmact jfaudiolib
+$(B)/duke3d/.patched: $(B)/duke3d/.cloned $(wildcard patches/duke3d/*.patch patches/duke3d/*/*.patch)
+	git -C $(B)/duke3d submodule -q foreach 'git checkout -q -- . && git clean -fdxq'
+	git -C $(B)/duke3d checkout -q -- .
+	git -C $(B)/duke3d clean -fdxq -e .cloned
+	for p in $(sort $(wildcard patches/duke3d/*.patch)); do \
+		git -C $(B)/duke3d apply $(CURDIR)/$$p || exit 1; done
+	$(foreach d,$(DUKE3D_SUBS),for p in $(sort $(wildcard patches/duke3d/$(d)/*.patch)); do \
+		git -C $(B)/duke3d/$(d) apply $(CURDIR)/$$p || exit 1; done;)
+	touch $@
+
+$(B)/duke3d/build-skinkmax/duke3d: $(B)/duke3d/.patched $(MR)/usr/lib/libasound.so
+	$(MAKE) -C $(B)/duke3d -f skinkmax/Makefile -j$(JOBS) CC="$(UCC)" LDFLAGS="$(ULDFLAGS)" >/dev/null
+
+$(B)/pkg/duke3d.stamp: $(B)/duke3d/build-skinkmax/duke3d
+	rm -rf $(B)/pkg/duke3d
+	mkdir -p $(B)/pkg/duke3d/usr/bin
+	cp $< $(B)/pkg/duke3d/usr/bin/
+	llvm-strip$(LLVM_SUFFIX) $(B)/pkg/duke3d/usr/bin/duke3d
+	touch $@
+$(eval $(call package,duke3d,0_git20260102,r1,Duke Nukem 3D (JFDuke3D) on the framebuffer,GPL-2.0-or-later AND LicenseRef-BUILDLIC,https://github.com/jonof/jfduke3d))
+
 # Lua: lua and luac, stripped, their manual pages, and the empty
 # directories its modules go in
 $(B)/pkg/lua.stamp: $(B)/lua-root/usr/bin/lua
@@ -1387,7 +1427,7 @@ clean:
 	rm -rf $(B)/htop $(B)/htop-root
 	-for d in sinit sbase ubase; do $(MAKE) -C $(B)/$$d clean >/dev/null; done
 	rm -f $(B)/sbase/.patched $(B)/sbase/.built $(B)/ubase/.patched $(B)/ubase/.built $(B)/dash/.patched \
-		$(B)/fbdoom/.patched
+		$(B)/fbdoom/.patched $(B)/duke3d/.patched
 
 # ---- The card ----
 

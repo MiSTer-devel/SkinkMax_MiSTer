@@ -1,0 +1,887 @@
+diff --git a/skinkmax/Makefile b/skinkmax/Makefile
+new file mode 100644
+index 0000000..bd311ed
+--- /dev/null
++++ b/skinkmax/Makefile
+@@ -0,0 +1,58 @@
++# Duke Nukem 3D (JFDuke3D) for Skink Max: the engine, the game and
++# skinkmax/layer.c in place of jfbuild's SDL layer. Run from the tree's top:
++#   make -f skinkmax/Makefile CC="..." LDFLAGS="..."
++
++CC      ?= cc
++CFLAGS  ?= -O2
++LDFLAGS ?=
++
++ENGINE := jfbuild
++MACT   := jfmact
++AUDIO  := jfaudiolib
++GAME   := src
++BUILD  := build-skinkmax
++
++CPPFLAGS += -I$(ENGINE)/include -I$(ENGINE)/src -I$(MACT) -I$(AUDIO)/include -I$(AUDIO)/src -I$(GAME)
++# Software renderer only, no assembly; RENDERTYPESDL is the engine's
++# generic Unix code, its SDL layer replaced by skinkmax/layer.c
++CPPFLAGS += -DRENDERTYPESDL=1 -DSKINKMAX -DHAVE_ALSA_PCM
++UPSTREAM_CFLAGS := -std=gnu99 -fno-strict-aliasing -w
++LDLIBS += -lasound -lpthread -lm
++
++ENGINE_SRCS := a-c asmprot baselayer cache1d compat crc32 defs engine kplib mmulti \
++	osd pragmas scriptfile textfont talltextfont smalltextfont version
++MACT_SRCS   := util_lib file_lib control keyboard mouse mathutil scriplib animlib
++AUDIO_SRCS  := drivers fx_man cd multivoc mix mixst pitch vorbis music midi driver_nosound asssys \
++	driver_alsa_pcm
++GAME_SRCS   := game actors gamedef global menues player premap sector rts config \
++	osdfuncs osdcmds grpscan sounds version
++PORT_SRCS   := layer
++
++OBJS := $(addprefix $(BUILD)/engine/,$(addsuffix .o,$(ENGINE_SRCS))) \
++	$(addprefix $(BUILD)/mact/,$(addsuffix .o,$(MACT_SRCS))) \
++	$(addprefix $(BUILD)/audio/,$(addsuffix .o,$(AUDIO_SRCS))) \
++	$(addprefix $(BUILD)/game/,$(addsuffix .o,$(GAME_SRCS))) \
++	$(addprefix $(BUILD)/port/,$(addsuffix .o,$(PORT_SRCS)))
++
++$(BUILD)/duke3d: $(OBJS)
++	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
++
++$(BUILD)/engine/%.o: $(ENGINE)/src/%.c
++	@mkdir -p $(dir $@)
++	$(CC) $(CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
++
++$(BUILD)/mact/%.o: $(MACT)/%.c
++	@mkdir -p $(dir $@)
++	$(CC) $(CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
++
++$(BUILD)/audio/%.o: $(AUDIO)/src/%.c
++	@mkdir -p $(dir $@)
++	$(CC) $(CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
++
++$(BUILD)/game/%.o: $(GAME)/%.c
++	@mkdir -p $(dir $@)
++	$(CC) $(CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
++
++$(BUILD)/port/%.o: skinkmax/%.c
++	@mkdir -p $(dir $@)
++	$(CC) $(CPPFLAGS) $(CFLAGS) -std=gnu99 -Wall -c $< -o $@
+diff --git a/skinkmax/layer.c b/skinkmax/layer.c
+new file mode 100644
+index 0000000..e9eb8fa
+--- /dev/null
++++ b/skinkmax/layer.c
+@@ -0,0 +1,802 @@
++/*
++ * Build engine system layer for Skink Max.
++ *
++ * It takes the place of JFBuild's sdlayer2.c, as czduke's czlayer.c does,
++ * which it began from:
++ *
++ *   video    : the framebuffer's 8-bit mode at the game's own 320x200,
++ *              its palette the hardware's; two pages, flipped by panning
++ *   keyboard : the console the game runs on, read raw (K_MEDIUMRAW)
++ *   mouse    : the first event device with X and Y movement and a left
++ *              button
++ *   timer    : CLOCK_MONOTONIC
++ *
++ * The console is taken as fbdoom takes it: the one the game is started
++ * from, or the first free one when started from elsewhere (which needs
++ * root). Its modes are put back as the game exits, or on a fatal signal.
++ *
++ * Copyright (C) 2026 czduke contributors
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#define _GNU_SOURCE
++
++#include <dirent.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <signal.h>
++#include <stdarg.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <termios.h>
++#include <time.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <linux/fb.h>
++#include <linux/input.h>
++#include <linux/kd.h>
++#include <linux/vt.h>
++
++#include "build.h"
++#include "baselayer.h"
++#include "baselayer_priv.h"
++#include "a.h"
++#include "osd.h"
++
++#define SRC_W 320
++#define SRC_H 200
++
++int displaycnt = 1;
++
++/* ------------------------------------------------------------------ clock */
++
++static uint64_t now_us(void)
++{
++    static uint64_t base;
++    struct timespec ts;
++    uint64_t t;
++
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    t = (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
++    if (!base) base = t - 1000000u;
++    return t - base;
++}
++
++static int timer_tps;
++static uint64_t timer_last;
++static void (*timer_callback)(void);
++
++int inittimer(int tickspersecond, void (*callback)(void))
++{
++    if (timer_tps) return 0;
++    timer_tps = tickspersecond;
++    timer_last = now_us() * (uint64_t)timer_tps / 1000000u;
++    timer_callback = callback;
++    return 0;
++}
++
++void uninittimer(void)
++{
++    timer_tps = 0;
++}
++
++void sampletimer(void)
++{
++    uint64_t t;
++    int n;
++
++    if (!timer_tps) return;
++    t = now_us() * (uint64_t)timer_tps / 1000000u;
++    n = (int)(t - timer_last);
++    if (n > 0) {
++        totalclock += n;
++        timer_last = t;
++        if (timer_callback) for (; n > 0; n--) timer_callback();
++    }
++}
++
++unsigned int getticks(void)      { return (unsigned int)(now_us() / 1000u); }
++unsigned int getusecticks(void)  { return (unsigned int)now_us(); }
++int gettimerfreq(void)           { return timer_tps; }
++
++/* --------------------------------------------------------------- console */
++
++static int con = -1;            /* the console's descriptor */
++static int con_old_kbmode;
++static int con_old_vt = -1;     /* the console that was showing, if switched */
++static struct termios con_old_term;
++
++static void console_restore(void)
++{
++    if (con < 0) return;
++    ioctl(con, KDSKBMODE, con_old_kbmode);
++    ioctl(con, KDSETMODE, KD_TEXT);
++    tcsetattr(con, TCSANOW, &con_old_term);
++    if (con_old_vt > 0) {
++        ioctl(con, VT_ACTIVATE, con_old_vt);
++        ioctl(con, VT_WAITACTIVE, con_old_vt);
++    }
++    close(con);
++    con = -1;
++}
++
++static int console_open(void)
++{
++    struct termios t;
++    struct vt_stat vts;
++    struct stat st;
++    char name[16];
++    int tty0, vt = -1;
++
++    if (ioctl(0, KDGKBMODE, &con_old_kbmode) == 0 && fstat(0, &st) == 0) {
++        /* Started from a console: that one, already showing */
++        con = fcntl(0, F_DUPFD_CLOEXEC, 3);
++        snprintf(name, sizeof(name), "/dev/tty%u", minor(st.st_rdev));
++    } else {
++        tty0 = open("/dev/tty0", O_RDWR | O_NOCTTY | O_CLOEXEC);
++        if (tty0 < 0) {
++            buildprintf("duke3d: not on a console, and /dev/tty0: %s\n", strerror(errno));
++            return -1;
++        }
++        if (ioctl(tty0, VT_GETSTATE, &vts) < 0 || ioctl(tty0, VT_OPENQRY, &vt) < 0 || vt < 1) {
++            buildprintf("duke3d: no free virtual terminal: %s\n", strerror(errno));
++            close(tty0);
++            return -1;
++        }
++        close(tty0);
++        snprintf(name, sizeof(name), "/dev/tty%d", vt);
++        con = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
++        if (con >= 0 && ioctl(con, KDGKBMODE, &con_old_kbmode) != 0) {
++            buildprintf("duke3d: %s isn't a virtual terminal\n", name);
++            close(con);
++            con = -1;
++            return -1;
++        }
++        con_old_vt = vts.v_active;
++    }
++    if (con < 0 || tcgetattr(con, &con_old_term) != 0) {
++        buildprintf("duke3d: %s: %s\n", name, strerror(errno));
++        if (con >= 0) close(con);
++        con = -1;
++        return -1;
++    }
++    if (vt > 0 && (ioctl(con, VT_ACTIVATE, vt) != 0 || ioctl(con, VT_WAITACTIVE, vt) != 0)) {
++        buildprintf("duke3d: can't switch to %s: %s\n", name, strerror(errno));
++        console_restore();
++        return -1;
++    }
++    if (ioctl(con, KDSETMODE, KD_GRAPHICS) != 0) {
++        buildprintf("duke3d: can't put %s in graphics mode: %s\n", name, strerror(errno));
++        console_restore();
++        return -1;
++    }
++
++    /* No echo, signals or line buffering; reads that return at once
++     * (VMIN and VTIME 0, not O_NONBLOCK, which the shell's descriptor
++     * shares); and the keyboard's keycodes, with presses and releases */
++    t = con_old_term;
++    cfmakeraw(&t);
++    t.c_cc[VMIN] = 0;
++    t.c_cc[VTIME] = 0;
++    tcsetattr(con, TCSAFLUSH, &t);
++    if (ioctl(con, KDSKBMODE, K_MEDIUMRAW) != 0) {
++        buildprintf("duke3d: can't read %s's keyboard raw: %s\n", name, strerror(errno));
++        console_restore();
++        return -1;
++    }
++    buildprintf("duke3d: on %s\n", name);
++    return 0;
++}
++
++/* ------------------------------------------------------------------ video */
++
++static int fb_fd = -1;
++static struct fb_var_screeninfo fb_orig, fb_var;
++static int fb_mode_set;
++static uint8_t *fb_mem;
++static size_t fb_mem_len;
++static unsigned int fb_line;
++static int fb_page;
++
++static unsigned char *frame;    /* the engine's 8-bit picture */
++static palette_t shown_pal[256];
++static int pal_valid;
++
++static void fb_restore(void)
++{
++    if (fb_mode_set) {
++        ioctl(fb_fd, FBIOPUT_VSCREENINFO, &fb_orig);
++        fb_mode_set = 0;
++    }
++}
++
++static int fb_open(void)
++{
++    struct fb_fix_screeninfo fix;
++
++    fb_fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
++    if (fb_fd < 0) {
++        buildprintf("duke3d: /dev/fb0: %s\n", strerror(errno));
++        return -1;
++    }
++    if (ioctl(fb_fd, FBIOGET_VSCREENINFO, &fb_orig) < 0) {
++        buildprintf("duke3d: FBIOGET_VSCREENINFO: %s\n", strerror(errno));
++        return -1;
++    }
++    fb_var = fb_orig;
++    fb_var.xres = fb_var.xres_virtual = SRC_W;
++    fb_var.yres = SRC_H;
++    fb_var.yres_virtual = SRC_H * 2;
++    fb_var.xoffset = fb_var.yoffset = 0;
++    fb_var.bits_per_pixel = 8;
++    fb_var.grayscale = 0;
++    fb_var.activate = FB_ACTIVATE_NOW;
++    if (ioctl(fb_fd, FBIOPUT_VSCREENINFO, &fb_var) < 0) {
++        buildprintf("duke3d: can't set %dx%d, 8 bits: %s\n", SRC_W, SRC_H, strerror(errno));
++        return -1;
++    }
++    fb_mode_set = 1;
++    if (ioctl(fb_fd, FBIOGET_VSCREENINFO, &fb_var) < 0 || ioctl(fb_fd, FBIOGET_FSCREENINFO, &fix) < 0) {
++        buildprintf("duke3d: can't read the framebuffer's mode: %s\n", strerror(errno));
++        return -1;
++    }
++    if (fb_var.xres != SRC_W || fb_var.yres != SRC_H || fb_var.bits_per_pixel != 8 ||
++        fb_var.yres_virtual < SRC_H * 2 || fix.visual != FB_VISUAL_PSEUDOCOLOR) {
++        buildprintf("duke3d: the framebuffer gave %dx%d (%d high), %d bits, not %dx%d, 8 bits\n",
++                    fb_var.xres, fb_var.yres, fb_var.yres_virtual, fb_var.bits_per_pixel, SRC_W, SRC_H);
++        return -1;
++    }
++    fb_line = fix.line_length;
++    fb_mem_len = (size_t)fb_line * SRC_H * 2;
++    fb_mem = mmap(NULL, fb_mem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fb_fd, 0);
++    if (fb_mem == MAP_FAILED) {
++        fb_mem = NULL;
++        buildprintf("duke3d: mmap /dev/fb0: %s\n", strerror(errno));
++        return -1;
++    }
++    memset(fb_mem, 0, fb_mem_len);
++    fb_page = 1;
++    pal_valid = 0;
++    return 0;
++}
++
++void getvalidmodes(void)
++{
++    if (validmodecnt) return;
++    addvalidmode(SRC_W, SRC_H, 8, 1, 0, 0, -1);
++    addvalidmode(SRC_W, SRC_H, 8, 0, 0, 0, -1);
++    sortvalidmodes();
++}
++
++/* There is one mode: whatever is asked for, the engine gets 8-bit 320x200 */
++int setvideomode(int xdim, int ydim, int bitspp, int fullsc)
++{
++    int i, j, pitch;
++
++    (void)xdim; (void)ydim;
++    if (bitspp != 8) return -1;
++    fullsc &= 255;
++
++    if (frame && fullsc == fullscreen && !videomodereset) {
++        OSD_ResizeDisplay(xres, yres);
++        return 0;
++    }
++
++    if (fb_fd < 0) {
++        if (con < 0 && console_open() < 0) {
++            fflush(NULL);
++            exit(1);
++        }
++        if (fb_open() < 0) {
++            fb_restore();
++            console_restore();
++            fflush(NULL);
++            exit(1);
++        }
++    }
++
++    if (baselayer_videomodewillchange) baselayer_videomodewillchange();
++
++    /* The engine draws into ordinary memory, which it reads back for its
++     * translucency; each frame is then copied to the framebuffer */
++    pitch = (((SRC_W | 1) + 4) & ~3);
++    free(frame);
++    frame = calloc(1, (size_t)pitch * (SRC_H + 1));
++    if (!frame) return -1;
++
++    frameplace = (intptr_t)frame;
++    bytesperline = pitch;
++    imageSize = bytesperline * SRC_H;
++    numpages = 1;
++
++    setvlinebpl(bytesperline);
++    for (i = j = 0; i <= SRC_H; i++) {
++        ylookup[i] = j;
++        j += bytesperline;
++    }
++
++    xres = SRC_W;
++    yres = SRC_H;
++    bpp = 8;
++    fullscreen = fullsc;
++
++    videomodereset = 0;
++    if (baselayer_videomodedidchange) baselayer_videomodedidchange();
++    OSD_ResizeDisplay(xres, yres);
++    setpalettefade(palfadergb.r, palfadergb.g, palfadergb.b, palfadedelta);
++    return 0;
++}
++
++const char *getdisplayname(int display)
++{
++    return display == 0 ? "Skink Max" : NULL;
++}
++
++/* The frame rate, for measuring: frames shown and the time they took,
++ * printed every DUKE3D_FPS seconds when that's set */
++static int fps_every;
++static uint64_t fps_start;
++static long fps_frames;
++
++static void count_frame(void)
++{
++    uint64_t t;
++
++    if (!fps_every) return;
++    t = now_us();
++    if (!fps_start) fps_start = t;
++    fps_frames++;
++    if (t - fps_start >= (uint64_t)fps_every * 1000000u) {
++        buildprintf("duke3d: %ld frames in %.2f s, %.2f fps\n", fps_frames,
++                (t - fps_start) / 1e6, fps_frames * 1e6 / (t - fps_start));
++        fps_start = t;
++        fps_frames = 0;
++    }
++}
++
++void showframe(void)
++{
++    uint8_t *page;
++    int y, x;
++
++    if (!frame || !fb_mem) return;
++
++    if (!pal_valid || memcmp(shown_pal, curpalettefaded, sizeof(shown_pal)) != 0) {
++        uint16_t r[256], g[256], b[256];
++        struct fb_cmap cmap = { 0, 256, r, g, b, NULL };
++
++        for (x = 0; x < 256; x++) {
++            r[x] = curpalettefaded[x].r * 0x101;
++            g[x] = curpalettefaded[x].g * 0x101;
++            b[x] = curpalettefaded[x].b * 0x101;
++        }
++        ioctl(fb_fd, FBIOPUTCMAP, &cmap);
++        memcpy(shown_pal, curpalettefaded, sizeof(shown_pal));
++        pal_valid = 1;
++    }
++
++    /* Into the page not shown, in 64-bit words, then shown */
++    page = fb_mem + (size_t)fb_page * SRC_H * fb_line;
++    for (y = 0; y < SRC_H; y++) {
++        const uint64_t *from = (const uint64_t *)(frame + (size_t)y * bytesperline);
++        volatile uint64_t *to = (volatile uint64_t *)(page + (size_t)y * fb_line);
++        uint64_t w;
++
++        /* The engine's rows are 324 bytes apart, so only every other one
++         * is 8-byte aligned */
++        if (((uintptr_t)from & 7) == 0) {
++            for (x = 0; x < SRC_W / 8; x++) to[x] = from[x];
++        } else {
++            for (x = 0; x < SRC_W / 8; x++) {
++                memcpy(&w, (const uint8_t *)from + x * 8, 8);
++                to[x] = w;
++            }
++        }
++    }
++    fb_var.yoffset = fb_page * SRC_H;
++    fb_var.activate = FB_ACTIVATE_NOW;
++    ioctl(fb_fd, FBIOPAN_DISPLAY, &fb_var);
++    fb_page ^= 1;
++    count_frame();
++}
++
++int setpalette(int start, int num, unsigned char *dapal)
++{
++    (void)start; (void)num; (void)dapal; /* showframe() reads curpalettefaded */
++    return 0;
++}
++
++int setsysgamma(float shadergamma, float sysgamma)
++{
++    (void)shadergamma; (void)sysgamma;
++    return -1; /* the engine brightens the palette itself */
++}
++
++/* ------------------------------------------------------------------ input */
++
++/* Linux keycodes (K_MEDIUMRAW's) used by name */
++enum {
++    EK_BACKSPACE = 14, EK_ENTER = 28, EK_LEFTCTRL = 29, EK_LEFTSHIFT = 42,
++    EK_RIGHTSHIFT = 54, EK_KPENTER = 96, EK_RIGHTCTRL = 97
++};
++
++#define EK_MAX 0x2ff
++
++/* Linux keycode -> PC scancode, as the Build engine and the game know them.
++ * Keycodes 1..83, 87 and 88 are the AT set 1 scancodes already; the rest
++ * are the "extended" keys. */
++static unsigned char scancode_of(int code)
++{
++    if ((code >= 1 && code <= 83) || code == 87 || code == 88) return (unsigned char)code;
++    switch (code) {
++    case 96:  return 0x9c; /* keypad Enter */
++    case 97:  return 0x9d; /* right Ctrl */
++    case 98:  return 0xb5; /* keypad / */
++    case 100: return 0xb8; /* right Alt */
++    case 102: return 0xc7; /* Home */
++    case 103: return 0xc8; /* Up */
++    case 104: return 0xc9; /* Page Up */
++    case 105: return 0xcb; /* Left */
++    case 106: return 0xcd; /* Right */
++    case 107: return 0xcf; /* End */
++    case 108: return 0xd0; /* Down */
++    case 109: return 0xd1; /* Page Down */
++    case 110: return 0xd2; /* Insert */
++    case 111: return 0xd3; /* Delete */
++    case 119: return 0x59; /* Pause */
++    default:  return 0;
++    }
++}
++
++/* The character a key types, for save names, cheats and the console */
++static unsigned char ascii_of(int code, int shift, int ctrl)
++{
++    static const char plain[] =
++        "\0\033" "1234567890-=" "\010\011" "qwertyuiop[]" "\015\0" "asdfghjkl;'`" "\0\\" "zxcvbnm,./" "\0*\0 ";
++    static const char shifted[] =
++        "\0\033" "!@#$%^&*()_+" "\010\011" "QWERTYUIOP{}" "\015\0" "ASDFGHJKL:\"~" "\0|" "ZXCVBNM<>?" "\0*\0 ";
++    unsigned char ch;
++
++    if (code == EK_KPENTER) return 13;
++    if (code < 0 || code >= (int)sizeof(plain) - 1) return 0;
++    ch = (unsigned char)(shift ? shifted[code] : plain[code]);
++    if (ctrl && ch >= 'a' && ch <= 'z') return (unsigned char)(ch - 'a' + 1);
++    if (ctrl && ch >= 'A' && ch <= 'Z') return (unsigned char)(ch - 'A' + 1);
++    return ch;
++}
++
++static int shift_down, ctrl_down;
++static unsigned char held[EK_MAX + 1];
++static char keynames[256][12];
++
++static void push_scancode(int sc, int pressed)
++{
++    if (sc == OSD_CaptureKey(-1)) {
++        if (pressed) OSD_ShowDisplay(-1);
++        return;
++    }
++    if (OSD_HandleKey(sc, pressed) == 0) return;
++    keystatus[sc] = (char)(pressed ? 1 : 0);
++    keyfifo[keyfifoend] = sc;
++    keyfifo[(keyfifoend + 1) & (KEYFIFOSIZ - 1)] = pressed ? 1 : 0;
++    keyfifoend = (keyfifoend + 2) & (KEYFIFOSIZ - 1);
++}
++
++static void push_char(unsigned char ch)
++{
++    if (!ch || !OSD_HandleChar(ch)) return;
++    if (((keyasciififoend + 1) & (KEYFIFOSIZ - 1)) == keyasciififoplc) return;
++    keyasciififo[keyasciififoend] = ch;
++    keyasciififoend = (keyasciififoend + 1) & (KEYFIFOSIZ - 1);
++}
++
++static void key_event(int code, int pressed)
++{
++    unsigned char sc;
++
++    if (code <= 0 || code > EK_MAX) return;
++    if (code == EK_LEFTSHIFT || code == EK_RIGHTSHIFT) shift_down = pressed;
++    if (code == EK_LEFTCTRL || code == EK_RIGHTCTRL) ctrl_down = pressed;
++    sc = scancode_of(code);
++
++    if (pressed && held[code]) {
++        /* The console repeats a held key's press: only typing repeats */
++        push_char(ascii_of(code, shift_down, ctrl_down));
++        return;
++    }
++    held[code] = (unsigned char)pressed;
++    if (sc) push_scancode(sc, pressed);
++    if (pressed) push_char(ascii_of(code, shift_down, ctrl_down));
++}
++
++/* K_MEDIUMRAW: a keycode below 128 is one byte, bit 7 set on release;
++ * one above is three, the first 0 (or 0x80 on release), then the
++ * keycode's high and low seven bits, each with bit 7 set */
++static void keyboard_poll(void)
++{
++    static unsigned char seq[3];
++    static int seq_len;
++    unsigned char buf[64];
++    ssize_t n, i;
++
++    if (con < 0) return;
++    while ((n = read(con, buf, sizeof(buf))) > 0) {
++        for (i = 0; i < n; i++) {
++            if (seq_len > 0) {
++                seq[seq_len++] = buf[i];
++                if (seq_len == 3) {
++                    key_event(((seq[1] & 0x7f) << 7) | (seq[2] & 0x7f), !(seq[0] & 0x80));
++                    seq_len = 0;
++                }
++            } else if ((buf[i] & 0x7f) == 0) {
++                seq[0] = buf[i];
++                seq_len = 1;
++            } else {
++                key_event(buf[i] & 0x7f, !(buf[i] & 0x80));
++            }
++        }
++    }
++}
++
++static void name_keys(void)
++{
++    static const struct { unsigned char sc; const char *name; } named[] = {
++        { 0x01, "Escape" }, { 0x0e, "Backspace" }, { 0x0f, "Tab" }, { 0x1c, "Enter" },
++        { 0x1d, "Left Ctrl" }, { 0x2a, "Left Shift" }, { 0x36, "Right Shift" },
++        { 0x38, "Left Alt" }, { 0x39, "Space" }, { 0x3a, "Caps Lock" }, { 0x45, "Num Lock" },
++        { 0x46, "Scroll Lock" }, { 0x47, "Keypad 7" }, { 0x48, "Keypad 8" }, { 0x49, "Keypad 9" },
++        { 0x4a, "Keypad -" }, { 0x4b, "Keypad 4" }, { 0x4c, "Keypad 5" }, { 0x4d, "Keypad 6" },
++        { 0x4e, "Keypad +" }, { 0x4f, "Keypad 1" }, { 0x50, "Keypad 2" }, { 0x51, "Keypad 3" },
++        { 0x52, "Keypad 0" }, { 0x53, "Keypad ." }, { 0x37, "Keypad *" }, { 0xb5, "Keypad /" },
++        { 0x59, "Pause" }, { 0x9c, "Keypad Enter" },
++        { 0x9d, "Right Ctrl" }, { 0xb8, "Right Alt" }, { 0xc7, "Home" }, { 0xc8, "Up" },
++        { 0xc9, "Page Up" }, { 0xcb, "Left" }, { 0xcd, "Right" }, { 0xcf, "End" },
++        { 0xd0, "Down" }, { 0xd1, "Page Down" }, { 0xd2, "Insert" }, { 0xd3, "Delete" },
++    };
++    int code, f;
++    size_t i;
++
++    memset(keynames, 0, sizeof(keynames));
++    for (code = 2; code <= 53; code++) {
++        unsigned char ch = ascii_of(code, 1, 0);
++        if (ch > ' ' && ch < 127 && scancode_of(code)) {
++            unsigned char lower = ascii_of(code, 0, 0);
++            keynames[scancode_of(code)][0] = (char)((lower >= 'a' && lower <= 'z') ? ch : lower);
++        }
++    }
++    for (f = 1; f <= 12; f++) {
++        snprintf(keynames[f <= 10 ? 0x3a + f : 0x57 + (f - 11)], sizeof(keynames[0]), "F%d", f);
++    }
++    for (i = 0; i < sizeof(named) / sizeof(named[0]); i++) {
++        snprintf(keynames[named[i].sc], sizeof(keynames[0]), "%s", named[i].name);
++    }
++}
++
++/* The mouse */
++static int mouse_fd = -1;
++static int mouse_on;
++
++static int has_bit(const unsigned long *bits, int bit)
++{
++    return (bits[bit / (8 * sizeof(long))] >> (bit % (8 * sizeof(long)))) & 1;
++}
++
++static void mouse_find(void)
++{
++    unsigned long rel[REL_MAX / (8 * sizeof(long)) + 1];
++    unsigned long key[KEY_MAX / (8 * sizeof(long)) + 1];
++    char name[300];
++    struct dirent *e;
++    DIR *dir;
++    int fd;
++
++    dir = opendir("/dev/input");
++    if (!dir) return;
++    while (mouse_fd < 0 && (e = readdir(dir)) != NULL) {
++        if (strncmp(e->d_name, "event", 5) != 0) continue;
++        snprintf(name, sizeof(name), "/dev/input/%s", e->d_name);
++        fd = open(name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++        if (fd < 0) continue;
++        memset(rel, 0, sizeof(rel));
++        memset(key, 0, sizeof(key));
++        if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) >= 0 &&
++            ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) >= 0 &&
++            has_bit(rel, REL_X) && has_bit(rel, REL_Y) && has_bit(key, BTN_LEFT)) {
++            mouse_fd = fd;
++            buildprintf("duke3d: mouse on %s\n", name);
++        } else {
++            close(fd);
++        }
++    }
++    closedir(dir);
++    if (mouse_fd < 0) buildprintf("duke3d: no mouse (none, or no access to /dev/input)\n");
++}
++
++/* Buttons as jfbuild's SDL layer numbers them: left 0, right 1, middle 2,
++ * the wheel down 4 and up 5 (cleared once the game has read them) */
++static void mouse_poll(void)
++{
++    struct input_event ie[32];
++    ssize_t n, i;
++
++    if (mouse_fd < 0) return;
++    while ((n = read(mouse_fd, ie, sizeof(ie))) >= (ssize_t)sizeof(ie[0])) {
++        for (i = 0; i < n / (ssize_t)sizeof(ie[0]); i++) {
++            if (ie[i].type == EV_REL && ie[i].code == REL_X) {
++                mousex += ie[i].value;
++            } else if (ie[i].type == EV_REL && ie[i].code == REL_Y) {
++                mousey += ie[i].value;
++            } else if (ie[i].type == EV_REL && ie[i].code == REL_WHEEL && ie[i].value) {
++                mouseb |= 1 << (ie[i].value > 0 ? 5 : 4);
++            } else if (ie[i].type == EV_KEY && ie[i].value != 2 &&
++                       ie[i].code >= BTN_LEFT && ie[i].code <= BTN_MIDDLE) {
++                int j = ie[i].code - BTN_LEFT;
++                if (ie[i].value) mouseb |= 1 << j;
++                else mouseb &= ~(1 << j);
++            }
++        }
++    }
++}
++
++int initinput(void)
++{
++    inputdevices = 1;
++    name_keys();
++    return 0;
++}
++
++void uninitinput(void) { }
++
++const char *getkeyname(int num)
++{
++    if ((unsigned)num >= 256) return NULL;
++    return keynames[num];
++}
++
++const char *getjoyname(int what, int num) { (void)what; (void)num; return NULL; }
++
++int initmouse(void)
++{
++    if (mouse_fd < 0) mouse_find();
++    if (mouse_fd < 0) return -1;
++    inputdevices |= 2;
++    mouse_on = 1;
++    mousex = mousey = 0;
++    return 0;
++}
++
++void uninitmouse(void)
++{
++    mouse_on = 0;
++}
++
++void grabmouse(int a) { (void)a; mousex = mousey = 0; }
++
++void readmousexy(int *x, int *y)
++{
++    if (!mouse_on) { *x = *y = 0; return; }
++    *x = mousex;
++    *y = mousey;
++    mousex = mousey = 0;
++}
++
++void readmousebstatus(int *b)
++{
++    *b = mouse_on ? mouseb : 0;
++    mouseb &= ~(1 << 4 | 1 << 5);
++}
++
++void releaseallbuttons(void) { }
++
++/* ------------------------------------------------------------- lifecycle */
++
++static void restore_all(void)
++{
++    fb_restore();
++    console_restore();
++}
++
++static void fatal_signal(int sig)
++{
++    restore_all();
++    signal(sig, SIG_DFL);
++    raise(sig);
++}
++
++int handleevents(void)
++{
++    keyboard_poll();
++    mouse_poll();
++    sampletimer();
++    return 0;
++}
++
++int initsystem(void)
++{
++    static const int fatal[] = { SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGINT, SIGTERM, SIGHUP };
++    const char *env;
++    size_t i;
++
++    buildprintf("Skink Max system interface (framebuffer, console keyboard, evdev mouse)\n");
++    env = getenv("DUKE3D_FPS");
++    if (env && atoi(env) > 0) fps_every = atoi(env);
++    atexit(uninitsystem);
++    for (i = 0; i < sizeof(fatal) / sizeof(fatal[0]); i++) signal(fatal[i], fatal_signal);
++    return 0;
++}
++
++void uninitsystem(void)
++{
++    uninitinput();
++    uninittimer();
++    restore_all();
++}
++
++void initputs(const char *str) { (void)str; }
++void debugprintf(const char *f, ...) { (void)f; }
++
++/* No window system: messages go to the log, questions get the safe answer */
++int wm_msgbox(const char *name, const char *fmt, ...)
++{
++    va_list va;
++
++    fprintf(stderr, "%s: ", name ? name : "duke3d");
++    va_start(va, fmt);
++    vfprintf(stderr, fmt, va);
++    va_end(va);
++    fputc('\n', stderr);
++    return 0;
++}
++
++int wm_ynbox(const char *name, const char *fmt, ...)
++{
++    va_list va;
++
++    fprintf(stderr, "%s: ", name ? name : "duke3d");
++    va_start(va, fmt);
++    vfprintf(stderr, fmt, va);
++    va_end(va);
++    fputs(" (assuming 'No')\n", stderr);
++    return 0;
++}
++
++int wm_filechooser(const char *initialdir, const char *initialfile, const char *type, int foropen, char **choice)
++{
++    (void)initialdir; (void)initialfile; (void)type; (void)foropen; (void)choice;
++    return -1;
++}
++
++int wm_idle(void *ptr) { (void)ptr; return 0; }
++void wm_setapptitle(const char *name) { (void)name; }
++void wm_setwindowtitle(const char *name) { (void)name; }
++void wm_allowbackgroundidle(int onf) { (void)onf; }
++void wm_allowtaskswitching(int onf) { (void)onf; }
++
++int startwin_open(void) { return 0; }
++int startwin_close(void) { return 0; }
++int startwin_puts(const char *s) { (void)s; return 0; }
++int startwin_idle(void *s) { (void)s; return 0; }
++int startwin_settitle(const char *s) { (void)s; return 0; }
++
++int main(int argc, char *argv[])
++{
++    setvbuf(stdout, NULL, _IOLBF, 0);
++    _buildargc = argc;
++    _buildargv = (const char **)argv;
++    baselayer_init();
++    return app_main(_buildargc, (char const * const *)_buildargv);
++}
+diff --git a/src/game.c b/src/game.c
+index d6c2782..0a99efd 100644
+--- a/src/game.c
++++ b/src/game.c
+@@ -7740,6 +7740,10 @@ int app_main(int argc, char const * const argv[])
+         if ((supportdir = Bgetsupportdir(FALSE))) {
+ #if defined(_WIN32) || defined(__APPLE__)
+             const char *dirname = "JFDuke3D";
++#elif defined(SKINKMAX)
++            // Skink Max: the player's game folder, not a hidden one: the
++            // game data, configuration, saves and log
++            const char *dirname = "duke3d";
+ #else
+             const char *dirname = ".jfduke3d";
+ #endif
