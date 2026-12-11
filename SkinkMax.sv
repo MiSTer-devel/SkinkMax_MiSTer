@@ -60,6 +60,10 @@ localparam CONF_STR = {
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"-;",
 	"F1,BIN,Load program;",
+	// Disk 0: an SD card image, used in place of the slot's card until
+	// it's ejected (rtl/skinkmax_imgcard.sv). SC, not S: Main remembers it
+	// and mounts it again when the core is loaded
+	"SC0,IMG,Mount SD card image;",
 	"-;",
 	"T[0],Reset;",
 	"R[0],Reset and close OSD;",
@@ -77,6 +81,16 @@ localparam CONF_STR = {
 
 wire   [1:0] buttons;
 wire [127:0] status;
+
+wire        img_mounted, img_readonly;
+wire [63:0] img_size;
+wire [31:0] sd_lba [1];
+wire  [5:0] sd_blk_cnt [1];
+wire  [0:0] sd_rd, sd_wr, sd_ack;
+wire [13:0] sd_buff_addr;
+wire  [7:0] sd_buff_dout;
+wire  [7:0] sd_buff_din [1];
+wire        sd_buff_wr;
 
 wire        ioctl_download;
 wire        ioctl_wr;
@@ -138,6 +152,19 @@ hps_io #(.CONF_STR(CONF_STR), .PS2DIV(2500), .PS2WE(1)) hps_io
 	.joystick_r_analog_4(analog_r[4]),
 	.joystick_r_analog_5(analog_r[5]),
 
+	.img_mounted(img_mounted),
+	.img_readonly(img_readonly),
+	.img_size(img_size),
+	.sd_lba(sd_lba),
+	.sd_blk_cnt(sd_blk_cnt),
+	.sd_rd(sd_rd),
+	.sd_wr(sd_wr),
+	.sd_ack(sd_ack),
+	.sd_buff_addr(sd_buff_addr),
+	.sd_buff_dout(sd_buff_dout),
+	.sd_buff_din(sd_buff_din),
+	.sd_buff_wr(sd_buff_wr),
+
 	.ioctl_download(ioctl_download),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_addr(ioctl_addr),
@@ -164,11 +191,13 @@ pll pll
 	.outclk_3(clk_opl)
 );
 
-wire reset = RESET | status[0] | buttons[1];
+wire remount;
+wire reset = RESET | status[0] | buttons[1] | remount;
 
 //////////////////////////////////////////////////////////////////
 
 wire running;
+wire spi_sck, spi_mosi, spi_cs, spi_miso;
 wire HBlank, VBlank, HSync, VSync;
 wire [15:0] sdram_dq_o;
 wire        sdram_dq_oe;
@@ -211,11 +240,11 @@ skinkmax_soc #(.CLK_HZ(CLK_HZ)) soc
 	.SDRAM_DQ_OE(sdram_dq_oe),
 	.SDRAM_DQ_I(SDRAM_DQ),
 
-	// The I/O board's SD slot: sys_top.v hands it over when a card is in it
-	.SD_SCK(SD_SCK),
-	.SD_MOSI(SD_MOSI),
-	.SD_CS(SD_CS),
-	.SD_MISO(SD_MISO),
+	// The SD card: the slot's, or the image's (below)
+	.SD_SCK(spi_sck),
+	.SD_MOSI(spi_mosi),
+	.SD_CS(spi_cs),
+	.SD_MISO(spi_miso),
 
 	.timestamp(timestamp),
 	.kbd_clk_in(kbd_clk_in),
@@ -244,6 +273,38 @@ skinkmax_soc #(.CLK_HZ(CLK_HZ)) soc
 	.R(VGA_R),
 	.G(VGA_G),
 	.B(VGA_B)
+);
+
+// The image mounted in the OSD, or with none the I/O board's slot
+// (sys_top.v hands it over when a card is in it)
+skinkmax_imgcard imgcard
+(
+	.clk(clk_sys),
+	.reset(reset),
+	.remount(remount),
+
+	.spi_sck(spi_sck),
+	.spi_mosi(spi_mosi),
+	.spi_cs(spi_cs),
+	.spi_miso(spi_miso),
+
+	.SD_SCK(SD_SCK),
+	.SD_MOSI(SD_MOSI),
+	.SD_CS(SD_CS),
+	.SD_MISO(SD_MISO),
+	.SD_CD(SD_CD),
+
+	.img_mounted(img_mounted),
+	.img_size(img_size),
+	.sd_lba(sd_lba[0]),
+	.sd_blk_cnt(sd_blk_cnt[0]),
+	.sd_rd(sd_rd[0]),
+	.sd_wr(sd_wr[0]),
+	.sd_ack(sd_ack[0]),
+	.sd_buff_addr(sd_buff_addr),
+	.sd_buff_dout(sd_buff_dout),
+	.sd_buff_din(sd_buff_din[0]),
+	.sd_buff_wr(sd_buff_wr)
 );
 
 assign DDRAM_CLK = clk_sys;
@@ -285,14 +346,15 @@ assign VGA_VS = VSync;
 
 assign LED_USER = running;
 
-// The disk light: on while the card's chip select is low, and for 1/16 s
+// The disk light: on while the card's chip select is low (either card's),
+// and for 1/16 s
 // after (2^22 clocks at 70 MHz), so a single block (a quarter of a
 // millisecond at the card's 17.5 MHz) shows.
 // LED_DISK[1] low lets the MiSTer light it for its own disk too, as the
 // template has it.
 reg [21:0] disk_led_hold = 0;
 always @(posedge clk_sys) begin
-	if (!SD_CS) disk_led_hold <= '1;
+	if (!spi_cs) disk_led_hold <= '1;
 	else if (disk_led_hold != 0) disk_led_hold <= disk_led_hold - 1'd1;
 end
 assign LED_DISK = {1'b0, disk_led_hold != 0};

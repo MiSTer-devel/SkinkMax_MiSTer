@@ -11,8 +11,10 @@
 #   DELAYS=slow  controller's read timing allows (skinkmax_sdram.sv), each a
 #                model of its own; the default is in between
 #   SEED=n       repeat a run's random start (it's printed)
-#   SD=FILE      a card in the SD slot holding the image FILE (sim/sd_card.sv)
+#   SD=FILE      a card in the SD slot holding the image FILE (sim/sd_slot_card.sv)
 #   SD_BAD_CRC=n the card sends block n with a wrong CRC16, once
+#   IMG=FILE     an image mounted in the OSD (sim/main_sd.sv), used in place
+#                of the slot's card
 #
 # Needs Verilator 5 with --timing: YosysHQ's OSS CAD Suite in ~/oss-cad-suite,
 # or VERILATOR=.
@@ -32,6 +34,7 @@ SRC="rtl/vexii/VexiiRiscv.v rtl/skinkmax_cdc.sv rtl/skinkmax_clint.sv rtl/skinkm
 	rtl/skinkmax_ddr.sv rtl/skinkmax_dma.sv rtl/skinkmax_sdram.sv rtl/skinkmax_video.sv rtl/skinkmax_rtc.sv rtl/skinkmax_ps2.sv
 	rtl/skinkmax_input.sv rtl/skinkmax_sound.sv rtl/skinkmax_rng.sv rtl/skinkmax_uart.sv rtl/skinkmax_memstat.sv
 	rtl/skinkmax_opl3.sv rtl/skinkmax_soc.sv sys/hps_io.sv
+	rtl/skinkmax_imgcard.sv rtl/sd_wcache.sv sys/sd_card.sv sim/altsyncram.v sim/main_sd.sv
 	rtl/opl3/opl3_pkg.sv rtl/opl3/afifo.v rtl/opl3/synchronizer.sv rtl/opl3/edge_detector.sv
 	rtl/opl3/pipeline_sr.sv rtl/opl3/mem_simple_dual_port.sv
 	rtl/opl3/mem_simple_dual_port_async_read.sv rtl/opl3/mem_multi_bank.sv
@@ -42,11 +45,13 @@ SRC="rtl/vexii/VexiiRiscv.v rtl/skinkmax_cdc.sv rtl/skinkmax_clint.sv rtl/skinkm
 	rtl/opl3/tremolo.sv rtl/opl3/vibrato.sv rtl/opl3/phase_generator.sv rtl/opl3/envelope_generator.sv
 	rtl/opl3/operator.sv rtl/opl3/control_operators.sv rtl/opl3/dac_prep.sv rtl/opl3/channels.sv
 	rtl/opl3/opl3.sv
-	sim/sdram_chip.sv sim/sd_card.sv sim/tb_soc.sv"
+	sim/sdram_chip.sv sim/sd_slot_card.sv sim/tb_soc.sv"
 if [ ! -x $OBJ/Vtb_soc ] || [ -n "$(find $SRC -newer $OBJ/Vtb_soc)" ]; then
 	mkdir -p $OBJ
+	# MiSTer's hps_io and sd_card use names before declaring them, which
+	# Quartus takes
 	# shellcheck disable=SC2086
-	$V --binary --timing -j 8 -O3 -Wno-fatal -Wno-lint -Wno-style \
+	$V --binary --timing -j 8 -O3 -Wno-fatal -Wno-lint -Wno-style -Wno-USEBEFOREDECL -Wno-PROCASSWIRE \
 		--x-assign unique --x-initial unique \
 		--top-module tb_soc --Mdir $OBJ -o Vtb_soc $DEFS $SRC >$OBJ/build.log 2>&1 ||
 		{ tail -30 $OBJ/build.log; exit 1; }
@@ -59,4 +64,4 @@ CYCLES=${2:-400000000}
 SEED=${SEED:-$(( $(od -An -N2 -tu2 /dev/urandom) + 1 ))}
 echo "seed $SEED" >&2
 exec $OBJ/Vtb_soc +verilator+rand+reset+2 +verilator+seed+$SEED +rom="$ROM" +cycles="$CYCLES" +frames=sim/frames \
-	${SD:+"+sd=$SD"} ${SD_BAD_CRC:+"+sd_bad_crc=$SD_BAD_CRC"}
+	${SD:+"+sd=$SD"} ${SD_BAD_CRC:+"+sd_bad_crc=$SD_BAD_CRC"} ${IMG:+"+img=$IMG"}

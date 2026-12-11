@@ -25,7 +25,7 @@
 // Mode 0: MOSI is read on SCK's rising edge, MISO changes after its falling
 // edge (by T_ODLY). With CS high, MISO is left to the pull-up (1).
 
-module sd_card
+module sd_slot_card
 #(
 	parameter real T_ODLY = 10.0,    // ns, falling SCK to MISO
 	parameter int  NAC    = 40       // 0xFF bytes before a read's first token

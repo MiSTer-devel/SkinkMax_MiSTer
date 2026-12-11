@@ -14,8 +14,13 @@
 //     chip's clock), D_OUT (our pins to the chip) and D_IN (back).
 //   * The screen: every frame that differs from the last is written to
 //     FRAMES/frame_NNN.ppm, and each frame's size is checked.
-//   * The I/O board's SD slot: an SD card in SPI mode (sd_card.sv) holding
+//   * The I/O board's SD slot: an SD card in SPI mode (sd_slot_card.sv) holding
 //     the image +sd names, or none (MISO pulled up), with D_SD each way.
+//   * An image mounted in the OSD: +img's file, served by Main (main_sd.sv)
+//     through hps_io to the core's emulated card (skinkmax_imgcard.sv, as
+//     SkinkMax.sv has it), used in place of the slot's. It's mounted at
+//     the start, before the program is loaded, and imgcard's restart on a
+//     mount isn't wired: the loader's reset stands in for it.
 //   * MiSTer's inputs, as hps_io hands them over: the time (sent before the
 //     program, as Main does); the keyboard, hps_io's own PS/2 device
 //     (ps2_device in sys/hps_io.sv) at the core's PS2DIV, answering the
@@ -38,6 +43,7 @@
 //   +frames=DIR    where frames go (default sim/frames)
 //   +cycles=N      the most clk_sys cycles to run
 //   +sd=FILE       the card's image, if there's a card
+//   +img=FILE      an image mounted in the OSD
 //   +sd_bad_crc=N  the card sends block N with a wrong CRC16, once
 
 module tb_soc
@@ -75,7 +81,8 @@ wire [12:0] SDRAM_A;
 wire [15:0] SDRAM_DQ_O;
 wire [15:0] SDRAM_DQ;
 
-wire        SD_SCK, SD_MOSI, SD_CS, SD_MISO;
+wire        spi_sck, spi_mosi, spi_cs, spi_miso;   // the card engine's
+wire        SD_SCK, SD_MOSI, SD_CS, SD_MISO;       // the slot's
 
 wire        HBlank, VBlank, HSync, VSync;
 wire  [7:0] R, G, B;
@@ -105,7 +112,7 @@ skinkmax_soc soc
 	.SDRAM_nCS(SDRAM_nCS), .SDRAM_nRAS(SDRAM_nRAS), .SDRAM_nCAS(SDRAM_nCAS), .SDRAM_nWE(SDRAM_nWE),
 	.SDRAM_BA(SDRAM_BA), .SDRAM_A(SDRAM_A), .SDRAM_DQML(SDRAM_DQML), .SDRAM_DQMH(SDRAM_DQMH),
 	.SDRAM_DQ_O(SDRAM_DQ_O), .SDRAM_DQ_OE(SDRAM_DQ_OE), .SDRAM_DQ_I(SDRAM_DQ),
-	.SD_SCK(SD_SCK), .SD_MOSI(SD_MOSI), .SD_CS(SD_CS), .SD_MISO(SD_MISO),
+	.SD_SCK(spi_sck), .SD_MOSI(spi_mosi), .SD_CS(spi_cs), .SD_MISO(spi_miso),
 	.timestamp(timestamp),
 	.kbd_clk_in(kbd_clk_in), .kbd_dat_in(kbd_dat_in), .kbd_clk_out(kbd_clk_out), .kbd_dat_out(kbd_dat_out),
 	.uart_rxd(uart_txd), .uart_cts_n(uart_rts_n), .uart_dsr_n(uart_dtr_n),
@@ -168,13 +175,59 @@ always @(SD_CS)     card_cs_n <= #(D_SD) SD_CS;
 always @(card_miso) card_miso_back <= #(D_SD) card_miso;
 assign SD_MISO = sd_present ? card_miso_back : 1'b1;
 
-sd_card card(.sck(card_sck), .cs_n(card_cs_n || !sd_present), .mosi(card_mosi), .miso(card_miso));
+sd_slot_card card(.sck(card_sck), .cs_n(card_cs_n || !sd_present), .mosi(card_mosi), .miso(card_miso));
 
 initial if ($value$plusargs("sd=%s", sd_path)) begin
 	longint bad;
 	sd_present = 1;
 	card.load(sd_path);
 	if ($value$plusargs("sd_bad_crc=%d", bad)) card.bad_crc_block = bad;
+end
+
+// ---- An image mounted in the OSD ----
+wire [45:0] hps_bus;
+wire        img_mounted, img_remount;
+wire [63:0] img_size;
+wire [31:0] img_lba [1];
+wire  [5:0] img_blk_cnt [1];
+wire  [7:0] img_buff_din [1];
+wire  [0:0] img_rd, img_wr, img_ack;
+wire [13:0] img_buff_addr;
+wire  [7:0] img_buff_dout;
+wire        img_buff_wr;
+
+hps_io #(.CONF_STR("TB;;"), .VDNUM(1)) hps
+(
+	.clk_sys(clk_sys), .HPS_BUS(hps_bus),
+	.img_mounted(img_mounted), .img_size(img_size),
+	.sd_lba(img_lba), .sd_blk_cnt(img_blk_cnt), .sd_rd(img_rd), .sd_wr(img_wr), .sd_ack(img_ack),
+	.sd_buff_addr(img_buff_addr), .sd_buff_dout(img_buff_dout), .sd_buff_din(img_buff_din),
+	.sd_buff_wr(img_buff_wr),
+	.ioctl_wait(1'b0)
+);
+
+main_sd main(.clk(clk_sys), .HPS_BUS(hps_bus));
+
+// hps_io's mount notice and image size start at 0, as on the FPGA, not at
+// the random values the simulator starts registers with: else the core
+// starts out with an image mounted that isn't there
+initial begin hps.img_mounted = 0; hps.img_size = 0; end
+
+skinkmax_imgcard imgcard
+(
+	.clk(clk_sys), .reset(reset), .remount(img_remount),
+	.spi_sck(spi_sck), .spi_mosi(spi_mosi), .spi_cs(spi_cs), .spi_miso(spi_miso),
+	.SD_SCK(SD_SCK), .SD_MOSI(SD_MOSI), .SD_CS(SD_CS), .SD_MISO(SD_MISO), .SD_CD(!sd_present),
+	.img_mounted(img_mounted), .img_size(img_size),
+	.sd_lba(img_lba[0]), .sd_blk_cnt(img_blk_cnt[0]), .sd_rd(img_rd[0]), .sd_wr(img_wr[0]),
+	.sd_ack(img_ack[0]), .sd_buff_addr(img_buff_addr), .sd_buff_dout(img_buff_dout),
+	.sd_buff_din(img_buff_din[0]), .sd_buff_wr(img_buff_wr)
+);
+
+string img_path;
+initial if ($value$plusargs("img=%s", img_path)) begin
+	main.load(img_path);
+	main.mount();
 end
 
 // ---- The DDR3 ----
@@ -494,11 +547,14 @@ endtask
 // ---- The end ----
 task finish;
 	int errs;
-	errs = chip0.errors + chip1.errors + bus_fights + bad_frames + outside + card.errors + int'(snd_wrong);
+	errs = chip0.errors + chip1.errors + bus_fights + bad_frames + outside + card.errors + main.outside + int'(snd_wrong);
 	$display("SDRAM: chip 0 %0d errors, %0d refreshes, %0d activates; chip 1 %0d errors, %0d refreshes, %0d activates",
 	         chip0.errors, chip0.refreshes, chip0.acts, chip1.errors, chip1.refreshes, chip1.acts);
 	$display("screen: %0d frames, %0d written, %0d bad", nframes, ndumped, bad_frames);
 	if (sd_present) $display("card: %0d errors", card.errors);
+	if (main.mounted) $display("image: %0d requests, %0d sectors read, %0d written, %0d past its end",
+		main.requests, main.reads, main.writes, main.outside);
+	$display("the core's card: %s", imgcard.img ? "the image" : "the slot's");
 	if (kbd_cmds != 0) $display("keyboard: %0d bytes from the host", kbd_cmds);
 	if (snd_frames != 0)
 		$display("sound: %0d frames, %0d wrong, %0d cycles a frame (70 MHz / 48 kHz = 1458.33)", snd_frames, snd_wrong,
