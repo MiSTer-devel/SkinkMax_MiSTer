@@ -110,8 +110,10 @@ sd_card card
 	.miso(img_miso)
 );
 
-// 16 sectors held for writing, two windows of 16 read ahead
-sd_wcache #(.SLOTS(16), .WINS(2), .WSEC(16)) wcache
+// 32 sectors held for writing, sent to Main up to 32 at a time (16K, the
+// most it takes in one go: each costs a write to the image file), and two
+// windows of 16 read ahead
+sd_wcache #(.SLOTS(32), .WINS(2), .WSEC(16)) wcache
 (
 	.clk(clk),
 	.img_mounted(img_mounted),

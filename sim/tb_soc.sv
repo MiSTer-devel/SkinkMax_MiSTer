@@ -208,17 +208,18 @@ hps_io #(.CONF_STR("TB;;"), .VDNUM(1)) hps
 
 main_sd main(.clk(clk_sys), .HPS_BUS(hps_bus));
 
-// hps_io's mount notice and image size start at 0, as on the FPGA, not at
-// the random values the simulator starts registers with: else the core
-// starts out with an image mounted that isn't there
-initial begin hps.img_mounted = 0; hps.img_size = 0; end
+// hps_io's mount notice starts at 0 on the FPGA, but at random here, which
+// would mount an image that isn't there: it's taken only once Main has
+// started talking to hps_io, as it must before mounting anything
+reg hps_used = 0;
+always @(posedge clk_sys) if (hps_bus[34]) hps_used <= 1;
 
 skinkmax_imgcard imgcard
 (
 	.clk(clk_sys), .reset(reset), .remount(img_remount),
 	.spi_sck(spi_sck), .spi_mosi(spi_mosi), .spi_cs(spi_cs), .spi_miso(spi_miso),
 	.SD_SCK(SD_SCK), .SD_MOSI(SD_MOSI), .SD_CS(SD_CS), .SD_MISO(SD_MISO), .SD_CD(!sd_present),
-	.img_mounted(img_mounted), .img_size(img_size),
+	.img_mounted(img_mounted && hps_used), .img_size(img_size),
 	.sd_lba(img_lba[0]), .sd_blk_cnt(img_blk_cnt[0]), .sd_rd(img_rd[0]), .sd_wr(img_wr[0]),
 	.sd_ack(img_ack[0]), .sd_buff_addr(img_buff_addr), .sd_buff_dout(img_buff_dout),
 	.sd_buff_din(img_buff_din[0]), .sd_buff_wr(img_buff_wr)

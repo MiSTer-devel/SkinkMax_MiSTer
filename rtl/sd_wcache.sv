@@ -56,7 +56,7 @@
 // registers its address in the block.
 //============================================================================
 module sd_wcache #(
-    parameter int SLOTS = 8,                // write slots: a power of two, 2 to 16
+    parameter int SLOTS = 8,                // write slots: a power of two, 2 to 32
     parameter int WINS  = 2,                // read windows: 1 or more
     parameter int WSEC  = 4                 // a window's sectors: a power of two, 2 to 16
 )(
@@ -219,7 +219,9 @@ module sd_wcache #(
     logic [SW-1:0] pick_slot;
     logic          h_ack_d;
     logic [SW+1:0] took;                    // sectors Main took: its byte count / 512
-    assign took = h_buff_addr[SW+9:9];
+    // (hps_io's address stops at 16383, so all 16K, 32 sectors, shows as
+    // all ones)
+    assign took = &h_buff_addr ? (SW+2)'(32) : (SW+2)'(h_buff_addr[13:9]);
 
     assign g_ack       = gs == G_CAP || gs == G_HIT || gs == G_WIN;
     assign g_buff_addr = g_addr;
