@@ -3,7 +3,8 @@
 #
 #   VEXII=/path/to/VexiiRiscv [SBT=/path/to/sbt] rtl/vexii/generate.sh
 #
-# Generated from VexiiRiscv commit 0896e24a. Needs sbt and a JDK (jni.h).
+# Generated from VexiiRiscv commit 0896e24a with relaxed-bitmanip.patch (below).
+# Needs sbt and a JDK (jni.h).
 # The options are the ones measured in docs/skink-max.md (cpu_emu), plus:
 # 32K 8-way caches (a way can be at most a 4K page: the caches are indexed
 # with the address before translation), 64-bit memory buses to match the
@@ -22,6 +23,15 @@
 # bits a cycle (radix 4): a 64-bit divide took 74 cycles at radix 2,
 # measured on the board, loop included.
 #
+# The crypto instructions OpenSSL looks for at run time (by hwprobe):
+# Zkne/Zknd, AES rounds, and Zbc/Zbkb, carry-less multiply and the bit
+# shuffles, for AES-GCM; Zbb, its rotates for SHA-2 (OpenSSL's scalar SHA
+# uses Zbb, not Zknh). Linux uses Zbc for CRC32c and Zbb for its string
+# functions. Their results come a stage later (--relaxed-bitmanip, our own
+# option, relaxed-bitmanip.patch, applied to the checkout here): in the
+# first stage they widened the result mux on the forwarding path, and
+# clk_sys missed 70 MHz by 0.309 ns. AES already writes back two stages on.
+#
 # The memory options: several refills and write-backs in flight (two
 # instruction refills, four data refills, four write-backs; skinkmax_ddr's
 # ID widths follow these), a store buffer, and the prefetchers, next-line for
@@ -31,10 +41,14 @@ set -e
 : "${VEXII:?set VEXII to a VexiiRiscv checkout}"
 OUT=$(cd "$(dirname "$0")" && pwd)
 cd "$VEXII"
+# Our generator option, once
+if ! git apply --reverse --check "$OUT/relaxed-bitmanip.patch" 2>/dev/null; then
+    git apply "$OUT/relaxed-bitmanip.patch"
+fi
 "${SBT:-sbt}" "runMain vexiiriscv.Generate \
   --xlen=64 --with-rvm --with-rva --with-rvf --with-rvd --with-rvc \
   --with-supervisor --performance-counters=0 --with-rvZcbm --with-sstc \
-  --div-radix=4 \
+  --div-radix=4 --with-isa zbb,zbc,zbkb --with-rvZknAes --relaxed-bitmanip \
   --with-fetch-l1 --fetch-l1-sets=64 --fetch-l1-ways=8 --fetch-l1-mem-data-width-min=64 \
   --fetch-l1-refill-count=2 --fetch-l1-hardware-prefetch=nl \
   --with-lsu-l1 --lsu-l1-sets=64 --lsu-l1-ways=8 --lsu-l1-mem-data-width-min=64 \
@@ -47,3 +61,9 @@ cd "$VEXII"
   --region base=10000000,size=10000000,main=0,exe=0 \
   --region base=60000000,size=8000000,main=0,exe=0"
 cp VexiiRiscv.v "$OUT/VexiiRiscv.v"
+# The ROMs (the AES S-boxes), which VexiiRiscv.v reads with $readmemb by
+# their bare names, so next to it
+rm -f "$OUT"/VexiiRiscv.v_*.bin
+for f in VexiiRiscv.v_*.bin; do
+    [ -f "$f" ] && cp "$f" "$OUT/"
+done

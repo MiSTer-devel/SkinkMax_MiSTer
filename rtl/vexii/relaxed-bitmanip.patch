@@ -1,0 +1,30 @@
+diff --git a/src/main/scala/vexiiriscv/Param.scala b/src/main/scala/vexiiriscv/Param.scala
+index 1bd3310d..a621b1ff 100644
+--- a/src/main/scala/vexiiriscv/Param.scala
++++ b/src/main/scala/vexiiriscv/Param.scala
+@@ -138,6 +138,7 @@ class ParamSimple() {
+   var withHartIdInput = false
+   var relaxedBranch = false
+   var relaxedShift = false
++  var relaxedBitmanip = false
+   var relaxedSrc = true
+   var relaxedBtb = false
+   var relaxedBtbHit = false
+@@ -650,6 +651,8 @@ class ParamSimple() {
+       .text("Use relaxed timing for branch.")
+     opt[Unit]("relaxed-shift").action { (v, c) => relaxedShift = true }
+       .text("Use relaxed timing for shift.")
++    opt[Unit]("relaxed-bitmanip").action { (v, c) => relaxedBitmanip = true }
++      .text("Use relaxed timing for the Zb* extensions' results (one stage later).")
+     opt[Unit]("relaxed-src").action { (v, c) => relaxedSrc = true }
+       .text("Use relaxed timing for src.")
+     opt[Unit]("relaxed-btb").action { (v, c) => relaxedBtb = true }
+@@ -1179,7 +1182,7 @@ class ParamSimple() {
+       exts = extension,
+       xlen = xlen,
+       executeAt=0,
+-      formatAt=0
++      formatAt=relaxedBitmanip.toInt
+     )
+ 
+     lsuBus match {
