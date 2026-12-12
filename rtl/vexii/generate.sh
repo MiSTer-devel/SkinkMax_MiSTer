@@ -14,6 +14,12 @@
 # instructions Linux's DMA code cleans and invalidates RAM with around a
 # device's transfers. VexiiRiscv's cbo.flush only cleans (it doesn't drop
 # the line); Linux's streaming DMA uses clean and inval alone.
+#
+# The memory options: several refills and write-backs in flight (two
+# instruction refills, four data refills, four write-backs; skinkmax_ddr's
+# ID widths follow these), a store buffer, and the prefetchers, next-line for
+# instructions and RPT (stride) for data. CSR 0x7FF turns the prefetchers
+# off from machine mode: bit 0 the instructions', bit 1 the data's.
 set -e
 : "${VEXII:?set VEXII to a VexiiRiscv checkout}"
 OUT=$(cd "$(dirname "$0")" && pwd)
@@ -22,7 +28,10 @@ cd "$VEXII"
   --xlen=64 --with-rvm --with-rva --with-rvf --with-rvd --with-rvc \
   --with-supervisor --performance-counters=0 --with-rvZcbm \
   --with-fetch-l1 --fetch-l1-sets=64 --fetch-l1-ways=8 --fetch-l1-mem-data-width-min=64 \
+  --fetch-l1-refill-count=2 --fetch-l1-hardware-prefetch=nl \
   --with-lsu-l1 --lsu-l1-sets=64 --lsu-l1-ways=8 --lsu-l1-mem-data-width-min=64 \
+  --lsu-l1-refill-count=4 --lsu-l1-writeback-count=4 \
+  --lsu-l1-store-buffer-slots=4 --lsu-l1-store-buffer-ops=32 --lsu-hardware-prefetch=rpt \
   --with-btb --with-ras --with-gshare --regfile-async --allow-bypass-from=0 \
   --region base=80000000,size=10000000,main=1,exe=1 \
   --region base=2000000,size=10000,main=0,exe=0 \

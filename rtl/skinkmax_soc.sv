@@ -224,9 +224,11 @@ assign running = !cpu_reset;
 
 wire        fetch_cmd_valid, fetch_cmd_ready, fetch_rsp_valid;
 wire [31:0] fetch_cmd_address;
+wire  [0:0] fetch_cmd_id, fetch_rsp_id;
 wire [63:0] fetch_rsp_data;
 wire        lsu_rd_cmd_valid, lsu_rd_cmd_ready, lsu_rd_rsp_valid;
 wire [31:0] lsu_rd_cmd_address;
+wire  [1:0] lsu_rd_cmd_id, lsu_rd_rsp_id, lsu_wr_cmd_id, lsu_wr_rsp_id;
 wire [63:0] lsu_rd_rsp_data;
 wire        lsu_wr_cmd_valid, lsu_wr_cmd_ready, lsu_wr_cmd_last, lsu_wr_rsp_valid;
 wire [31:0] lsu_wr_cmd_address;
@@ -246,18 +248,22 @@ VexiiRiscv cpu
 
 	.FetchL1Plugin_logic_bus_cmd_valid(fetch_cmd_valid),
 	.FetchL1Plugin_logic_bus_cmd_ready(fetch_cmd_ready),
+	.FetchL1Plugin_logic_bus_cmd_payload_id(fetch_cmd_id),
 	.FetchL1Plugin_logic_bus_cmd_payload_address(fetch_cmd_address),
 	.FetchL1Plugin_logic_bus_cmd_payload_io(),
 	.FetchL1Plugin_logic_bus_rsp_valid(fetch_rsp_valid),
 	.FetchL1Plugin_logic_bus_rsp_ready(),
+	.FetchL1Plugin_logic_bus_rsp_payload_id(fetch_rsp_id),
 	.FetchL1Plugin_logic_bus_rsp_payload_data(fetch_rsp_data),
 	.FetchL1Plugin_logic_bus_rsp_payload_error(1'b0),
 
 	.LsuL1Plugin_logic_bus_read_cmd_valid(lsu_rd_cmd_valid),
 	.LsuL1Plugin_logic_bus_read_cmd_ready(lsu_rd_cmd_ready),
+	.LsuL1Plugin_logic_bus_read_cmd_payload_id(lsu_rd_cmd_id),
 	.LsuL1Plugin_logic_bus_read_cmd_payload_address(lsu_rd_cmd_address),
 	.LsuL1Plugin_logic_bus_read_rsp_valid(lsu_rd_rsp_valid),
 	.LsuL1Plugin_logic_bus_read_rsp_ready(),
+	.LsuL1Plugin_logic_bus_read_rsp_payload_id(lsu_rd_rsp_id),
 	.LsuL1Plugin_logic_bus_read_rsp_payload_data(lsu_rd_rsp_data),
 	.LsuL1Plugin_logic_bus_read_rsp_payload_error(1'b0),
 	.LsuL1Plugin_logic_bus_write_cmd_valid(lsu_wr_cmd_valid),
@@ -265,8 +271,10 @@ VexiiRiscv cpu
 	.LsuL1Plugin_logic_bus_write_cmd_payload_last(lsu_wr_cmd_last),
 	.LsuL1Plugin_logic_bus_write_cmd_payload_fragment_address(lsu_wr_cmd_address),
 	.LsuL1Plugin_logic_bus_write_cmd_payload_fragment_data(lsu_wr_cmd_data),
+	.LsuL1Plugin_logic_bus_write_cmd_payload_fragment_id(lsu_wr_cmd_id),
 	.LsuL1Plugin_logic_bus_write_rsp_valid(lsu_wr_rsp_valid),
 	.LsuL1Plugin_logic_bus_write_rsp_payload_error(1'b0),
+	.LsuL1Plugin_logic_bus_write_rsp_payload_id(lsu_wr_rsp_id),
 
 	.PrivilegedPlugin_logic_rdtime(mtime),
 	.PrivilegedPlugin_logic_harts_0_int_m_timer(m_timer),
@@ -430,19 +438,25 @@ skinkmax_ddr ddr
 	.fetch_cmd_valid(fetch_cmd_valid),
 	.fetch_cmd_ready(fetch_cmd_ready),
 	.fetch_cmd_address(fetch_cmd_address),
+	.fetch_cmd_id(fetch_cmd_id),
 	.fetch_rsp_valid(fetch_rsp_valid),
+	.fetch_rsp_id(fetch_rsp_id),
 	.fetch_rsp_data(fetch_rsp_data),
 	.lsu_rd_cmd_valid(lsu_rd_cmd_valid),
 	.lsu_rd_cmd_ready(lsu_rd_cmd_ready),
 	.lsu_rd_cmd_address(lsu_rd_cmd_address),
+	.lsu_rd_cmd_id(lsu_rd_cmd_id),
 	.lsu_rd_rsp_valid(lsu_rd_rsp_valid),
+	.lsu_rd_rsp_id(lsu_rd_rsp_id),
 	.lsu_rd_rsp_data(lsu_rd_rsp_data),
 	.lsu_wr_cmd_valid(lsu_wr_cmd_valid),
 	.lsu_wr_cmd_ready(lsu_wr_cmd_ready),
 	.lsu_wr_cmd_last(lsu_wr_cmd_last),
 	.lsu_wr_cmd_address(lsu_wr_cmd_address),
 	.lsu_wr_cmd_data(lsu_wr_cmd_data),
+	.lsu_wr_cmd_id(lsu_wr_cmd_id),
 	.lsu_wr_rsp_valid(lsu_wr_rsp_valid),
+	.lsu_wr_rsp_id(lsu_wr_rsp_id),
 	.stat_fetch_refill(stat_fetch_refill),
 	.stat_data_refill(stat_data_refill),
 	.stat_writeback(stat_writeback),
