@@ -10,9 +10,10 @@
 // copy of the program, kept in block RAM, goes back into RAM on every
 // reset, so a reboot starts it again.
 //
-// Four clocks: clk (the CPU and the DDR3), clk_mem (the SDRAM), clk_vid
+// Five clocks: clk (the CPU and the DDR3), clk_mem (the SDRAM), clk_vid
 // (the pixels) and clk_opl (the OPL3), unrelated as far as anything here is
-// concerned.
+// concerned; and clk_sd (the card's SPI shifter), twice clk with its edges
+// in step, timed against clk like any other path.
 
 module skinkmax_soc
 #(
@@ -23,6 +24,7 @@ module skinkmax_soc
 	input             clk_mem,
 	input             clk_vid,
 	input             clk_opl,
+	input             clk_sd,         // 2x clk, in step with it: the card's shifter
 	input             reset,
 
 	// MiSTer's loader (hps_io), program bytes for RAM
@@ -746,6 +748,7 @@ skinkmax_memstat memstat
 skinkmax_spi spi
 (
 	.clk(clk),
+	.clk_sd(clk_sd),
 	.reset(cpu_reset),
 	.sel(spi_sel),
 	.write(io_cmd_write),

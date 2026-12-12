@@ -178,9 +178,11 @@ hps_io #(.CONF_STR(CONF_STR), .PS2DIV(2500), .PS2WE(1)) hps_io
 // clk_vid: 640x480's pixel clock.
 // clk_mem: the SDRAM's, 116.67 MHz (skinkmax_sdram's TCK_PS).
 // clk_opl: the OPL3's, 12.727 MHz (rtl/opl3's CLK_FREQ).
+// clk_sd:  the card's SPI shifter, 140 MHz: twice clk_sys, its edges in step
+//          with clk_sys's (rtl/skinkmax_spi.sv).
 localparam CLK_HZ = 70_000_000;
 
-wire clk_sys, clk_vid, clk_mem, clk_opl;
+wire clk_sys, clk_vid, clk_mem, clk_opl, clk_sd;
 pll pll
 (
 	.refclk(CLK_50M),
@@ -188,7 +190,8 @@ pll pll
 	.outclk_0(clk_sys),
 	.outclk_1(clk_vid),
 	.outclk_2(clk_mem),
-	.outclk_3(clk_opl)
+	.outclk_3(clk_opl),
+	.outclk_4(clk_sd)
 );
 
 wire remount;
@@ -208,6 +211,7 @@ skinkmax_soc #(.CLK_HZ(CLK_HZ)) soc
 	.clk_mem(clk_mem),
 	.clk_vid(clk_vid),
 	.clk_opl(clk_opl),
+	.clk_sd(clk_sd),
 	.reset(reset),
 
 	.ioctl_download(ioctl_download),

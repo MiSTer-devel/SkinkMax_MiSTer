@@ -54,9 +54,14 @@ module tb_soc
 	parameter real D_SD  = 3.0
 );
 
-// ---- Clocks: 70 MHz, 116.67 MHz, 25 MHz, and the OPL3's 12.727 MHz ----
-reg clk_sys = 0, clk_mem = 0, clk_vid = 0, clk_opl = 0;
-always #7.143  clk_sys = ~clk_sys;
+// ---- Clocks: 70 MHz, 116.67 MHz, 25 MHz, the OPL3's 12.727 MHz, and ----
+// ---- 140 MHz, rising with each of clk_sys's edges as the PLL's does  ----
+reg clk_sys = 0, clk_mem = 0, clk_vid = 0, clk_opl = 0, clk_sd = 0;
+initial forever begin
+	#3.571 clk_sd  = 0;
+	#3.572 clk_sys = ~clk_sys;
+	       clk_sd  = 1;
+end
 always #4.286  clk_mem = ~clk_mem;
 always #20.0   clk_vid = ~clk_vid;
 always #39.286 clk_opl = ~clk_opl;
@@ -102,7 +107,7 @@ initial for (int i = 0; i < 6; i++) begin joystick[i] = 0; analog_l[i] = 0; anal
 
 skinkmax_soc soc
 (
-	.clk(clk_sys), .clk_mem(clk_mem), .clk_vid(clk_vid), .clk_opl(clk_opl), .reset(reset),
+	.clk(clk_sys), .clk_mem(clk_mem), .clk_vid(clk_vid), .clk_opl(clk_opl), .clk_sd(clk_sd), .reset(reset),
 	.ioctl_download(ioctl_download), .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout), .ioctl_wait(ioctl_wait),
 	.running(running),

@@ -2,19 +2,24 @@ derive_pll_clocks
 derive_clock_uncertainty
 
 # core specific constraints
-# The PLL's four clocks never time against each other: every crossing
-# goes through a synchroniser or a Gray-coded FIFO (rtl/skinkmax_cdc.sv;
-# hps_io's video_calc and sys_top's pll_hdmi_adj in MiSTer's framework).
+# The PLL's clocks never time against each other, but for clk_sys and
+# clk_sd: every crossing goes through a synchroniser or a Gray-coded FIFO
+# (rtl/skinkmax_cdc.sv; hps_io's video_calc and sys_top's pll_hdmi_adj in
+# MiSTer's framework). clk_sd is twice clk_sys, its edges in step, and the
+# card's SPI controller (rtl/skinkmax_spi.sv) crosses between the two as
+# one clock's paths, so they're one group and timed against each other.
 #   general[0]  clk_sys, 70 MHz: the CPU, the DDR3 port
 #   general[1]  clk_vid, 25 MHz: 640x480's pixels
 #   general[2]  clk_mem, 116.67 MHz: the SDRAM, with the chip's clock
 #   general[3]  clk_opl, 12.727 MHz: the OPL3 (rtl/skinkmax_opl3.sv)
+#   general[4]  clk_sd, 140 MHz: the card's SPI shifter
 create_generated_clock -name sdram_pin_clk -invert \
     -source [get_pins {emu|pll|pll_inst|altera_pll_i|general[2].gpll~PLL_OUTPUT_COUNTER|divclk}] \
     [get_ports {SDRAM_CLK}]
 
 set_clock_groups -asynchronous \
-    -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}] \
+    -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk \
+                        *|pll|pll_inst|altera_pll_i|general[4].gpll~PLL_OUTPUT_COUNTER|divclk}] \
     -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[1].gpll~PLL_OUTPUT_COUNTER|divclk}] \
     -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[2].gpll~PLL_OUTPUT_COUNTER|divclk \
                         sdram_pin_clk}] \

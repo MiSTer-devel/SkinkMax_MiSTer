@@ -13,7 +13,8 @@
 //
 // The byte path's registers:
 //
-//   +0x00 sckdiv   SCK = clk / (2 (div + 1)); div 0 is taken as 1, see below
+//   +0x00 sckdiv   SCK = clk_sd / (2 (div + 1)); div 0 and 1 are taken as 2,
+//                  see below
 //   +0x04 sckmode  bit 0 phase, bit 1 polarity
 //   +0x10 csid     0, the one chip select
 //   +0x14 csdef    bit 0: the chip select's inactive level (1 for active low)
@@ -34,9 +35,17 @@
 // Differences from SiFive's, none of which its driver sees: the delays are
 // one half SCK period each (chip select to first edge, last edge to release,
 // release to the next select); and MISO is read through two flip-flops at
-// the end of the half period that holds the sampling edge, so the card's
-// output delay and the board's both fit inside a half period. That's why a
-// half period is at least two clocks.
+// the end of the half period that holds the sampling edge.
+//
+// The shifter runs on clk_sd, 140 MHz, twice clk with its edges in step,
+// and everything else on clk. What the bit taken at a half period's end
+// holds is MISO as it was two clk_sd clocks before; with three clocks to
+// the half period, that's four clocks (28.6 ns) after SCK's falling edge,
+// where the card changes its output, and those have to cover the card's
+// output delay (14 ns at most, the SD Physical Layer Simplified
+// Specification's tODLY) and the board's, both ways. That's why a half
+// period is at least three clocks: 23.3 MHz at the fastest. (It's the
+// margin the controller had at two clocks of a 70 MHz clk.)
 //
 // The frame's settings (divider, mode, format) are taken as it starts, so
 // writing them mid-frame changes only the frames after.
@@ -117,6 +126,7 @@
 module skinkmax_spi
 (
 	input             clk,
+	input             clk_sd,    // 2x clk, its edges in step with clk's
 	input             reset,
 
 	input             sel,
@@ -179,26 +189,49 @@ reg        eng_ack;        // a byte went, and eng_rx came in
 reg  [7:0] eng_rx;
 
 // ---- The shifter ----
+// It's on clk_sd. Being in step with clk, signals cross either way as one
+// clock's would, and are timed so; but a clk_sd register set for a single
+// clk_sd cycle can come and go between two clk edges, so what the shifter
+// tells clk's side is a toggle. A frame: clk's side puts its byte and
+// settings in fr_* and toggles go; the shifter takes them when it's idle,
+// and once the eighth bit is in it puts the byte in rx_byte and toggles
+// done_t.
 typedef enum logic [2:0] {S_IDLE, S_SETUP, S_BITS, S_HOLD, S_RELEASE, S_GAP} state_t;
-state_t state;
+// clk's side
+reg        go;             // toggled: a frame for the shifter
+reg        busy;           // a frame's gone to the shifter, its done not yet seen
+reg        done_seen;
+reg  [7:0] fr_byte;
+reg [12:0] fr_half;        // the half period, in clk_sd clocks
+reg        fr_pha, fr_pol, fr_endian;
+reg        f_dir;          // the frame's received byte isn't kept
+reg        f_eng;          // the frame is the engine's
+// clk_sd's
+state_t    state;
+reg        go_seen;
+reg        done_t;         // toggled: the frame's byte is in rx_byte
+reg  [7:0] rx_byte;
 reg        cs_on;          // the chip select asserted
 reg [12:0] tick;           // clocks left in this half period
-reg [12:0] half;           // the frame's half period, in clocks
+reg [12:0] half;           // the frame's half period
 reg  [3:0] h;              // which half period of the frame, 0-15
 reg  [7:0] sh;             // out, then in
-reg        f_pha, f_pol, f_endian, f_dir;
-reg        f_eng;          // the frame is the engine's
+reg        s_pha, s_pol, s_endian;
 reg  [1:0] miso_s;
 
 assign cs_n = cs_on ? !csdef : csdef;
 
-wire [12:0] half_of_div = (div == 0) ? 13'd2 : {1'b0, div} + 13'd1;
-wire [7:0]  head = f_eng ? eng_tx : txq[tx_rd];
+wire [12:0] half_of_div = (div < 12'd2) ? 13'd3 : {1'b0, div} + 13'd1;
+
+// Frames: clk's side hands one over (the engine's byte first, else the
+// transmit FIFO's), and sees it done
+wire fr_take = !busy && (eng_req || tx_n != 0);
+wire fr_done = busy && done_t != done_seen;
 
 // MSB- or LSB-first: the bit that goes out next (from sh before it shifts),
 // and sh with the bit in shifted into it
-wire out_bit = f_endian ? sh[1] : sh[6];
-wire [7:0] shifted = f_endian ? {miso_s[1], sh[7:1]} : {sh[6:0], miso_s[1]};
+wire out_bit = s_endian ? sh[1] : sh[6];
+wire [7:0] shifted = s_endian ? {miso_s[1], sh[7:1]} : {sh[6:0], miso_s[1]};
 
 // ---- The engine ----
 typedef enum logic [4:0] {
@@ -261,7 +294,7 @@ wire writing   = e_op == OP_WRITE;
 wire m_pending = e_dma && reading && err == ERR_NONE && c_count != e_count;
 // Running: an operation, or an aborted one's last byte still going out,
 // or DMA with a line under way or still to do
-wire e_running = es != E_IDLE || eng_req || (f_eng && state != S_IDLE) || m_busy || m_pending;
+wire e_running = es != E_IDLE || eng_req || (f_eng && (busy || state != S_IDLE)) || m_busy || m_pending;
 wire c_ready   = reading ? full[c_buf]
                : writing ? !full[c_buf] && c_count != e_blocks
                : 1'b0;
@@ -363,7 +396,6 @@ task automatic after_block(input [15:0] done);
 endtask
 
 always @(posedge clk) begin
-	miso_s  <= {miso_s[0], miso};
 	eng_ack <= 0;
 	b_we    <= 0;
 
@@ -384,11 +416,10 @@ always @(posedge clk) begin
 		ie     <= 0;
 		tx_rd <= 0; tx_wr <= 0; tx_n <= 0;
 		rx_rd <= 0; rx_wr <= 0; rx_n <= 0;
-		state <= S_IDLE;
-		cs_on <= 0;
-		sck   <= 0;
-		mosi  <= 1;
-		f_eng <= 0;
+		go        <= 0;
+		busy      <= 0;
+		done_seen <= 0;
+		f_eng     <= 0;
 		es       <= E_IDLE;
 		eng_req  <= 0;
 		ecmd     <= 0;
@@ -434,82 +465,36 @@ always @(posedge clk) begin
 		end
 		if (pop) rx_rd <= rx_rd + 1'd1;
 
-		// The shifter. Each step waits out a half period first.
-		if (tick != 0) tick <= tick - 1'd1;
-		else case (state)
-			S_IDLE:
-				if (cs_on && csmode != 2'd2) begin
-					// Hold dropped (to auto or off): the card is let go
-					// before anything else goes out
-					state <= S_RELEASE;
-					tick  <= 0;
-				end else if (eng_req || tx_n != 0) begin
-					half     <= half_of_div;
-					f_pha    <= pha;
-					f_pol    <= pol;
-					f_endian <= eng_req ? 1'b0 : endian;
-					f_dir    <= eng_req ? 1'b0 : dir;
-					f_eng    <= eng_req;
-					eng_req  <= 0;
-					sck      <= pol;
-					if (cs_on || csmode == 2'd3) begin
-						state <= S_BITS;
-						h     <= 0;
-						tick  <= 0;
-					end else begin
-						cs_on <= 1;
-						state <= S_SETUP;
-						tick  <= half_of_div - 1'd1;
-					end
-				end else
-					sck <= pol;
-			S_SETUP: begin
-				state <= S_BITS;
-				h     <= 0;
+		// Frames to the shifter, and their bytes back
+		if (fr_take) begin
+			busy      <= 1;
+			go        <= !go;
+			fr_byte   <= eng_req ? eng_tx : txq[tx_rd];
+			fr_half   <= half_of_div;
+			fr_pha    <= pha;
+			fr_pol    <= pol;
+			fr_endian <= eng_req ? 1'b0 : endian;
+			f_dir     <= eng_req ? 1'b0 : dir;
+			f_eng     <= eng_req;
+			eng_req   <= 0;
+			if (!eng_req) tx_rd <= tx_rd + 1'd1;
+		end
+		if (fr_done) begin
+			busy      <= 0;
+			done_seen <= done_t;
+			if (f_eng) begin
+				eng_rx  <= rx_byte;
+				eng_ack <= 1;
+			end else if (!f_dir && rx_n != 8) begin
+				// A full receive FIFO keeps what it has; the byte is lost
+				rxq[rx_wr] <= rx_byte;
+				rx_wr <= rx_wr + 1'd1;
 			end
-			S_BITS: begin
-				// Half h: SCK is the idle level in even halves for phase 0,
-				// in odd ones for phase 1; a new bit goes out at each even
-				// half, and the bit in is read at the end of each odd half
-				if (h == 0) begin
-					sh <= head;
-					mosi <= f_endian ? head[0] : head[7];
-					if (!f_eng) tx_rd <= tx_rd + 1'd1;
-				end else if (!h[0])
-					mosi <= out_bit;
-				sck <= h[0] ^ f_pha ^ f_pol ? 1'b1 : 1'b0;
-				if (h != 0 && !h[0]) sh <= shifted;
-				h    <= h + 1'd1;
-				tick <= half - 1'd1;
-				if (h == 4'd15) state <= S_HOLD;
-			end
-			S_HOLD: begin
-				// The eighth bit in, and SCK back to idle
-				sck <= f_pol;
-				if (f_eng) begin
-					eng_rx  <= shifted;
-					eng_ack <= 1;
-				end else if (!f_dir && rx_n != 8) begin
-					// A full receive FIFO keeps what it has; the byte is lost
-					rxq[rx_wr] <= shifted;
-					rx_wr <= rx_wr + 1'd1;
-				end
-				state <= (cs_on && csmode != 2'd2) ? S_RELEASE : S_IDLE;
-				tick  <= (cs_on && csmode != 2'd2) ? half - 1'd1 : 13'd0;
-			end
-			S_RELEASE: begin
-				cs_on <= 0;
-				state <= S_GAP;
-				tick  <= half - 1'd1;
-			end
-			S_GAP: state <= S_IDLE;
-			default: state <= S_IDLE;
-		endcase
+		end
 
 		// The counts, from both ends at once
-		tx_n <= tx_n + (push ? 1'd1 : 1'd0)
-		      - ((tick == 0 && state == S_BITS && h == 0 && !f_eng) ? 1'd1 : 1'd0);
-		rx_n <= rx_n + ((tick == 0 && state == S_HOLD && !f_eng && !f_dir && rx_n != 8) ? 1'd1 : 1'd0)
+		tx_n <= tx_n + (push ? 1'd1 : 1'd0) - ((fr_take && !eng_req) ? 1'd1 : 1'd0);
+		rx_n <= rx_n + ((fr_done && !f_eng && !f_dir && rx_n != 8) ? 1'd1 : 1'd0)
 		      - (pop ? 1'd1 : 1'd0);
 
 		// ---- The engine ----
@@ -776,6 +761,80 @@ always @(posedge clk) begin
 end
 
 assign rdata = q_buf ? a_q : reg_q;
+
+// ---- The shifter, on clk_sd. Each step waits out a half period first. ----
+always @(posedge clk_sd) begin
+	miso_s <= {miso_s[0], miso};
+
+	if (reset) begin
+		state   <= S_IDLE;
+		go_seen <= 0;
+		done_t  <= 0;
+		cs_on   <= 0;
+		tick    <= 0;
+		sck     <= 0;
+		mosi    <= 1;
+	end else if (tick != 0)
+		tick <= tick - 1'd1;
+	else case (state)
+		S_IDLE:
+			if (cs_on && csmode != 2'd2) begin
+				// Hold dropped (to auto or off): the card is let go
+				// before anything else goes out
+				state <= S_RELEASE;
+			end else if (go != go_seen) begin
+				go_seen  <= go;
+				sh       <= fr_byte;
+				half     <= fr_half;
+				s_pha    <= fr_pha;
+				s_pol    <= fr_pol;
+				s_endian <= fr_endian;
+				sck      <= fr_pol;
+				if (cs_on || csmode == 2'd3) begin
+					state <= S_BITS;
+					h     <= 0;
+				end else begin
+					cs_on <= 1;
+					state <= S_SETUP;
+					tick  <= fr_half - 1'd1;
+				end
+			end else
+				sck <= pol;
+		S_SETUP: begin
+			state <= S_BITS;
+			h     <= 0;
+		end
+		S_BITS: begin
+			// Half h: SCK is the idle level in even halves for phase 0,
+			// in odd ones for phase 1; a new bit goes out at each even
+			// half, and the bit in is read at the end of each odd half
+			if (h == 0)
+				mosi <= s_endian ? sh[0] : sh[7];
+			else if (!h[0])
+				mosi <= out_bit;
+			sck <= h[0] ^ s_pha ^ s_pol ? 1'b1 : 1'b0;
+			if (h != 0 && !h[0]) sh <= shifted;
+			h    <= h + 1'd1;
+			tick <= half - 1'd1;
+			if (h == 4'd15) state <= S_HOLD;
+		end
+		S_HOLD: begin
+			// The eighth bit in, and SCK back to idle
+			sck     <= s_pol;
+			rx_byte <= shifted;
+			done_t  <= !done_t;
+			state   <= (cs_on && csmode != 2'd2) ? S_RELEASE : S_IDLE;
+			tick    <= (cs_on && csmode != 2'd2) ? half - 1'd1 : 13'd0;
+		end
+		S_RELEASE: begin
+			cs_on <= 0;
+			state <= S_GAP;
+			tick  <= half - 1'd1;
+		end
+		S_GAP: state <= S_IDLE;
+		default: state <= S_IDLE;
+	endcase
+end
 
 // ---- DMA: the buffers to RAM and from it ----
 //
