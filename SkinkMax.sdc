@@ -37,3 +37,14 @@ set_input_delay  -clock sdram_pin_clk -min  2.5 [get_ports {SDRAM_DQ[*]}]   ;# t
 # READ an edge, the words come an edge apart.
 set_multicycle_path -from [get_clocks sdram_pin_clk] \
     -to [get_clocks {*|pll|pll_inst|altera_pll_i|general[2].gpll~PLL_OUTPUT_COUNTER|divclk}] -setup -end 2
+
+# Read data's first hop in the fabric, the pins' input registers (dq_r,
+# spread along the chip's top and bottom edges) to dq_f: the fitter alone
+# is told it has 7 ns rather than the clock's 8.57, so it places dq_f
+# toward the pins. Left to itself it put dq_f by fb_data and rsp_data,
+# 4.4 ns spare on that hop and none on this one (-0.005 ns on dq_f[11]).
+# Timing analysis uses the clock's own figure.
+if {$::quartus(nameofexecutable) == "quartus_fit"} {
+    set_max_delay -from [get_registers {*|skinkmax_sdram:sdram|dq_r[*]}] \
+                  -to   [get_registers {*|skinkmax_sdram:sdram|dq_f[*]}] 7.0
+}
