@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: counters on the DDR3 port, for measuring what the caches' misses
 // cost and so what a second-level cache could save. skinkmax_ddr says what
 // it's doing each clock; this counts it. All count from power-up and never

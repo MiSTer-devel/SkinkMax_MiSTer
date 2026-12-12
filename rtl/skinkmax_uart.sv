@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the serial port to the MiSTer's ARM side, its ttyS1, for PPP.
 // From Skink 2's UART (Skink2_MiSTer rtl/x16_serial_card.sv, a TL16C550C),
 // its interrupts, their order and the character timeout kept, with:

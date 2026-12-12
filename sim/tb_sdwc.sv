@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 `timescale 1ns/1ps
 // ============================================================================
 // tb_sdwc -- rtl/sd_wcache.sv between the real sys/sd_card.sv and the real

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the SD card, either the one in the I/O board's slot or an
 // image file mounted in the OSD (its S0 entry), which is MiSTer's emulated
 // SD card (sys/sd_card.sv) on the same SPI lines. The card engine

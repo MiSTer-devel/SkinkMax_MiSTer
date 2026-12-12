@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds and runs the random number generator's own testbench (sim/tb_rng.sv).
 #   sim/rng.sh          SEED=n repeats a run's random noise (it's printed)
 # Needs Verilator 5 with --timing, as sim/run.sh.

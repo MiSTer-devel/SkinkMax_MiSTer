@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: crossing between clocks.
 //
 // skinkmax_sync: two flops into the receiving clock, for a single bit or a

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the card in the I/O board's slot, over SPI. Two ways to work
 // it, sharing one shifter:
 //

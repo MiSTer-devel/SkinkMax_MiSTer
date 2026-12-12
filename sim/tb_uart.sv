@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // The serial port (rtl/skinkmax_uart.sv) on its own, against a far end
 // modelled here in real time: the MiSTer's ARM side, whose UART runs from
 // 100 MHz (its uartclk, as Linux there reports it), so a divisor d is a bit

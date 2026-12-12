@@ -1,5 +1,7 @@
-// Skink Max: the SDRAM board, video memory (docs/skink-max.md, "Video
-// memory"). Two users: the framebuffer's scanout, reading runs of words, and
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Skink Max: the SDRAM board, video memory ("Video memory: the SDRAM" in
+// https://bleach86.github.io/skinkmax-os/hardware/memory.html).
+// Two users: the framebuffer's scanout, reading runs of words, and
 // the CPU's uncached accesses at 0x6000_0000, a 64-bit word at a time.
 //
 // THE CHIPS. MiSTer's 128 MB board: two of Alliance's AS4C32M16SB (-7), each

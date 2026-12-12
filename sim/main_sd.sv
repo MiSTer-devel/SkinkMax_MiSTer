@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // MiSTer's Main with an image mounted in the OSD's S0 entry, as hps_io
 // (sys/hps_io.sv) has Main talk to it: io_enable high for a command, a
 // strobe a word, the first word the command. Simulation only; after

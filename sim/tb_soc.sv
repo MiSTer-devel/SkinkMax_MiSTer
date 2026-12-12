@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 `timescale 1ns/1ps
 // Skink Max: skinkmax_soc in Verilator (--timing), with its four clocks,
 // against models of what's outside it:

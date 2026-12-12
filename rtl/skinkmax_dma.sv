@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the devices' way to RAM. The sound (client 0) and the card
 // engine (client 1) each move whole 64-byte lines to or from the DDR3, one
 // line at a time, through the DDR3 port's DMA requester (skinkmax_ddr).

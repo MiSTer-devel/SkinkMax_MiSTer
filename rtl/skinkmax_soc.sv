@@ -1,9 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the CPU and everything it reaches.
 //
-// Bring-up steps 1 to 5 (docs/skink-max.md): VexiiRiscv, the DDR3 as RAM
-// at 0x80000000, the CLINT and PLIC, the log, the framebuffer in the SDRAM
-// at 0x60000000, the card in the I/O board's slot over SPI, the clock, the
-// keyboard, the mouse and pads, the sound, and the random number generator.
+// Bring-up steps 1 to 5 (Bring-up in
+// https://bleach86.github.io/skinkmax-os/hardware/measurements.html):
+// VexiiRiscv, the DDR3 as RAM at 0x80000000, the CLINT and PLIC, the log,
+// the framebuffer in the SDRAM at 0x60000000, the card in the I/O board's
+// slot over SPI, the clock, the keyboard, the mouse and pads, the sound,
+// and the random number generator.
 // There's no boot ROM: MiSTer's loader sends the program (boot1.rom, or the
 // OSD's "Load program") into the bottom of RAM, and the CPU starts there
 // once it's in. Until a program has arrived the CPU is held in reset. A

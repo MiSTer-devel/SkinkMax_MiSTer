@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the CLINT, RISC-V's standard timer and software interrupt
 // block, laid out as SiFive's (the layout Linux and OpenSBI expect for
 // "riscv,clint0"), one hart:

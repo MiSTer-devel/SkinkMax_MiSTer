@@ -1,49 +1,110 @@
-# Template core for MiSTer
+# Skink Max core for MiSTer
 
-## General description
-This core contains the latest version of framework and will be updated when framework is updated. There will be no releases. This core is only for developers. Besides the framework, core demonstrates the basic usage. New or ported cores should use it as a template.
+Skink Max is a computer that runs on the [MiSTer FPGA](https://github.com/MiSTer-devel/Wiki_MiSTer/wiki):
+a 64-bit RISC-V CPU with its own video, sound, card slot and input, running
+the stock Linux kernel and [Chimera Linux](https://chimera-linux.org)'s
+userland. This repository is its hardware: the MiSTer core.
 
-It's highly recommended to follow the notes to keep it standardized for easier maintenance and collaboration with other developers.
+- **Docs:** <https://bleach86.github.io/skinkmax-os/>
+- **Software** (boot loader, card image, hardware tests, docs):
+  [skinkmax-os](https://github.com/bleach86/skinkmax-os)
+- **Packages:** [skinkmax-cports](https://github.com/bleach86/skinkmax-cports)
+  (branch `skinkmax`)
 
-## Source structure
+## Using it
 
-### Legend:
-* `<core_name>` - you have to use the same name where you see this in this manual. Basically it's your core name.
+Copy the newest `releases/SkinkMax_YYYYMMDD.rbf` to the MiSTer's
+`_Computer` folder, write a card image from skinkmax-os's
+[releases](https://github.com/bleach86/skinkmax-os/releases/latest) to an
+SD card, and load the core. It needs the 128 MB SDRAM board. See
+[What you need](https://bleach86.github.io/skinkmax-os/getting-started/what-you-need.html).
 
-### Standard MiSTer core should have following folders:
-* `sys` - the framework. Basically it's prohibited to change any files in this folder. Framework updates may erase any customization in this folder. All MiSTer cores have to include sys folder as is from this core.
-* `rtl` - the actual source of core. It's up to the developer how to organize the inner structure of this folder. Exception is pll folder/files (see below).
-* `releases` - the folder where rbf files should be placed. format of each rbf is: <core_name>_YYYYMMDD.rbf (YYYYMMDD is date code of release).
+## The hardware
 
-### Other standard files:
-* `<core_name>.qpf`- quartus project file. Copy it as is and then modify the line `PROJECT_REVISION = "<core_name>"` according to your core name.
-* `<core_name>.qsf` - quartus settings file. In most cases you don't need to modify anything inside (although you may wont to adjust some settings in quartus - this is fine, but keep changes minimal). You also need to watch this file before you make a commit. Quartus in some conditions may "spit" all settings from different files into this file so it will become large. If you see this, then simply revert it to original file.
-* `<core_name>.srf` - optional file to disable some warnings which are safe to disable and make message list more clean, so you will have less chance to miss some important warnings. You are free to modify it.
-* `<core_name>.sdc` - optional file for constraints in case if core require some special constraints. You are free to modify it.
-* `<core_name>.sv` - glue logic between framework and core. This is where you adapt core specific signals to framework.
-* `files.qip` - list of all core files. You need to edit it manually to add/remove files. Quartus will use this file but can't edit it. If you add files in Quartus IDE, then they will be added to `<core_name>.qsf` which is recommended manually move them to `files.qip`.
-* `clean.bat` - windows batch file to clean the whole project from temporary files. In most cases you don't need to modify it.
-* `.gitignore` - list of files should be ignored by git, so temporary files wont be included in commits.
-* `jtag.cdf` - it will be produced when you compile the core. By clicking it in Quartus IDE, you will launch programmer where you can send the core to MiSTer over USB blaster cable (see manual for DE10-nano how to connect it). This file normally is not present on cleaned project and not included in commits.
+| Part    | What it is                                                                         |
+| ------- | ---------------------------------------------------------------------------------- |
+| CPU     | VexiiRiscv, RV64IMAFDC with an MMU, bit manipulation and AES, 70 MHz, 32 KB caches |
+| Memory  | 456 MB of the DE10-Nano's DDR3; 128 MB SDRAM for video                             |
+| Video   | 640×480 at 60 Hz; 8-, 16- and 32-bit pixels; 320×240 doubled                       |
+| Sound   | 48 kHz stereo by DMA, and a YMF262 (OPL3) FM synthesiser                           |
+| Storage | the I/O board's SD card slot, or a card image from the OSD                         |
+| Input   | the MiSTer's keyboard, mouse and six pads                                          |
+| Network | a serial port to the MiSTer's ARM side, for PPP                                    |
 
-### PLL:
-Framework implies use of at least one PLL in the core. Framework doesn't contain this PLL but requires it to be placed in `rtl` folder, so `pll` folder and `pll.v`, `pll.qip` files must be present, however PLL settings are up to the core.
+Each device either has the registers of one Linux already drives (Intel's
+PS/2 core, DesignWare's UART, Goldfish's RTC, the standard CLINT and PLIC)
+or a small driver of Skink Max's own in its kernel. The docs'
+[hardware section](https://bleach86.github.io/skinkmax-os/hardware/overview.html)
+has the address map, the registers and the measurements.
 
-### Verilog Macros
+## What's here
 
-The following macros can be defined and will affect the framework features:
+| Path                  | What it is                                                          |
+| --------------------- | ------------------------------------------------------------------- |
+| `SkinkMax.sv`         | the glue between MiSTer's framework and the machine                 |
+| `rtl/skinkmax_soc.sv` | the machine: the CPU and everything it reaches                      |
+| `rtl/skinkmax_*.sv`   | its parts: DDR3, SDRAM, video, sound, OPL3, card, input, UART, ...  |
+| `rtl/sd_wcache.sv`    | the OSD-mounted card image's sectors, written behind and read ahead |
+| `rtl/vexii/`          | the CPU, generated from VexiiRiscv, and how to regenerate it        |
+| `rtl/opl3/`           | Greg Taylor's opl3_fpga, the YMF262                                 |
+| `rtl/pll*`            | the core's PLL                                                      |
+| `sys/`                | MiSTer's framework, from Template_MiSTer                            |
+| `sim/`                | Verilator simulation of the machine and its parts                   |
+| `tools/`              | the bring-up log reader, the RNG's health-test cutoffs              |
+| `releases/`           | built cores                                                         |
 
-Macro                    |   Effect
--------------------------|---------------------------------
-MISTER_DEBUG_NOHDMI      | Disable HDMI-related modules. Speeds up compilation but only analogue/direct video is available
-MISTER_DUAL_SDRAM        | Changes configuration of FPGA pins to work with dual SDRAM I/O boards
-MISTER_FB                | Allows to use framebuffer from the core
-MISTER_SMALL_VBUF        | Sets a smaller video buffer for the ASCAL
-MISTER_DOWNSCALE_NN      | Ascal's downscale mode
-MISTER_DISABLE_ADAPTIVE  | Disables adaptive scan lines
-MISTER_FB_PALETTE        | Framebuffer palette
+`sys/` is the framework as Template_MiSTer has it, with two changes:
 
+- `sys/sd_card.sv`, MiSTer's emulated SD card, fixed so Linux takes it in
+  SPI mode: CRC16 on data blocks, the CSD and CID top byte first, ACMD51,
+  ACMD13, CMD6's status, the OCR's voltage window and more.
+- `sys/pll_q24.qip`, the framework's PLLs for Quartus 24.
 
-# Quartus version
-Cores must be developed in **Quartus v17.0.x**. It's recommended to have updates, so it will be **v17.0.2**. Newer versions won't give any benefits to FPGA used in MiSTer, however they will introduce incompatibilities in project settings and it will make harder to maintain the core and collaborate with others. **So please stick to good old 17.0.x version.** You may use either Lite or Standard license.
+The scaler is built without its adaptive scanline filter
+(`MISTER_DISABLE_ADAPTIVE` in `SkinkMax.qsf`). The core takes 80% of the
+FPGA, and with the filter in, the scaler's HDMI paths missed timing.
 
+## Building it
+
+Quartus Prime Lite 24.1 (`24.1std`), from the command line:
+
+```
+quartus_sh --flow compile SkinkMax
+```
+
+It takes about 20 minutes and makes `output_files/SkinkMax.rbf`. Check
+`output_files/SkinkMax.sta.rpt`: every clock's setup and hold slack should
+be positive.
+
+### The CPU
+
+`rtl/vexii/VexiiRiscv.v` is generated from
+[VexiiRiscv](https://github.com/SpinalHDL/VexiiRiscv) commit 0896e24a, with
+one option of ours added (`rtl/vexii/relaxed-bitmanip.patch`). To make it
+again, with sbt and a JDK installed:
+
+```
+VEXII=/path/to/VexiiRiscv rtl/vexii/generate.sh
+```
+
+The script applies the patch, runs the generator with Skink Max's options
+(its comments say what each is for), and copies the Verilog and the AES
+S-box ROMs here.
+
+### Simulation
+
+`sim/run.sh` builds a Verilator model of the machine, with models of the
+SDRAM chips, the card and MiSTer's side, and runs a program on it. The
+programs are skinkmax-os's bare-metal tests, built with `SIM=1`. It needs
+Verilator 5 with `--timing`. Its comments list the options.
+
+## Licenses
+
+| Part                                      | License                                       |
+| ----------------------------------------- | --------------------------------------------- |
+| Skink Max's own files (with an SPDX line) | GPL-3.0-or-later                              |
+| `sys/` and `SkinkMax.sv`, from MiSTer     | GPL, as each file says                        |
+| `rtl/opl3/`                               | LGPL-3.0-or-later (`rtl/opl3/COPYING.LESSER`) |
+| `rtl/vexii/VexiiRiscv.v` and its ROMs     | MIT (`rtl/vexii/LICENSE`)                     |
+
+The core as a whole is under the GPL-3.0 (`LICENSE`).

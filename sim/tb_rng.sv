@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // The random number generator (rtl/skinkmax_rng.sv) on its own, with the
 // noise chosen here: random, stuck, or biased. Every sample the generator
 // takes is kept and run through a model of NIST SP 800-90B's two health

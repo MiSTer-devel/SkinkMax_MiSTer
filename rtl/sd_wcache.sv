@@ -1,12 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //============================================================================
 // sd_wcache.sv  -  the SD card's sectors written behind and read ahead,
-// between sys/sd_card.sv (the X16's card, the guest) and hps_io's slot
-// (Main, the host).
+// between sys/sd_card.sv (the core's card, the guest) and hps_io's slot
+// (Main, the host). From Skink 2's core, whose numbers these are.
 //
 // Writes.  Main opens a mounted image O_SYNC on a card mounted `sync`:
-// each sector written takes ~7 ms to come back, and the X16's KERNAL
-// writes a FAT sector, its copy and FSInfo for each data sector (BSAVE:
-// 108 writes for two small files, 81 of them to three sectors).  So a
+// each sector written takes ~7 ms to come back, and a FAT driver (Skink
+// 2's X16 KERNAL) writes a FAT sector, its copy and FSInfo for each data
+// sector (BSAVE: 108 writes for two small files, 81 of them to three
+// sectors).  So a
 // sector the guest writes is taken here at once, the guest told it's
 // written, and it goes to Main after:
 //

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds the Verilator model of skinkmax_soc and its surroundings
 # (sim/tb_soc.sv) once, and runs a program on it.
 #   sim/run.sh program.rom [clk_sys cycle limit]

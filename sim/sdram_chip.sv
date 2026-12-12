@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 `timescale 1ns/1ps
 // ============================================================================
 // sdram_chip.sv -- the SDRAM chip, for simulation: Alliance's AS4C32M16SB,

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Prints Skink Max's bring-up log (rtl/skinkmax_io.sv) from a running MiSTer.
 #   tools/readlog.sh root@mister
 # The log is in the FPGA's DDR3 window at 0x3FFF0000: a 64-bit count of the

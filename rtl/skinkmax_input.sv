@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the mouse and the pads, as MiSTer hands them over in hps_io
 // (ps2_mouse, ps2_mouse_ext, joystick_N and their analog sticks). Linux's
 // driver is ours (skinkmax-os's linux/kernel/skinkmax_input.c).

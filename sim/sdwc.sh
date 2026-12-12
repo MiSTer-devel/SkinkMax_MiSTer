@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds and runs sim/tb_sdwc.sv: the image card's write cache
 # (rtl/sd_wcache.sv) between the real sd_card and hps_io, with a model of
 # Main. Prints PASS or FAIL.

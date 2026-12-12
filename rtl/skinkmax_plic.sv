@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the PLIC, RISC-V's standard device interrupt controller, laid
 // out as in the RISC-V PLIC Specification (riscv-plic-spec 1.0.0, the layout
 // of SiFive's "sifive,plic-1.0.0" that Linux's and OpenSBI's drivers run):

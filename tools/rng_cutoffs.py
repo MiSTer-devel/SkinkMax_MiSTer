@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """The cutoffs of the random number generator's health tests
 (rtl/skinkmax_rng.sv), from NIST SP 800-90B (January 2018), section 4.4:
 

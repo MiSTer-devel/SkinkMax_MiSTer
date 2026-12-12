@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the CPU's uncached accesses (VexiiRiscv's LsuPlugin bus).
 //
 //   0x0200_0000  the CLINT (skinkmax_clint)

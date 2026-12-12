@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the keyboard, a PS/2 port with the registers of Intel's
 // (Altera's) University Program PS/2 core, so Linux's own altera_ps2
 // ("altr,ps2-1.0") and atkbd run it. On the other end of the wires is the

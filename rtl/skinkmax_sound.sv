@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the sound, 48 kHz stereo 16-bit out through MiSTer's audio.
 // Frames go into a FIFO of 2048, which plays at exactly 48,000 frames a
 // second (counted out from clk). They come either from the CPU, written

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // A simulated SD card in SPI mode, an SDHC card (block addressed), backed
 // by an image file. Simulation only.
 //

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the DDR3 port.
 //
 // Everything that reaches the DDR3 goes through here. Commands go out one at

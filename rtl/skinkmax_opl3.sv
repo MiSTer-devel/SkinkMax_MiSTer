@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the OPL3, Yamaha's YMF262 FM synthesiser, as gtaylormb's
 // opl3_fpga (rtl/opl3, LGPL-3.0; see rtl/opl3/README.md). It runs from its
 // own clock, clk_opl, 12.727 MHz (700 MHz / 55), and makes a stereo sample

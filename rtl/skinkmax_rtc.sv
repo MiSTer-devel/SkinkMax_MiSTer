@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the clock, in the register layout of Google's Goldfish RTC
 // (Android's emulator; Linux's rtc-goldfish, "google,goldfish-rtc"), so
 // the kernel's own driver runs it. It counts nanoseconds since 1970 on clk,

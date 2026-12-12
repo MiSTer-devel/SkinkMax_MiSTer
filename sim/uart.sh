@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds and runs the serial port's own testbench (sim/tb_uart.sv).
 #   sim/uart.sh          SEED=n repeats a run's random noise (it's printed)
 # Needs Verilator 5 with --timing, as sim/run.sh.

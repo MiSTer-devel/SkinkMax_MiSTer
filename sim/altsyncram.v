@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // altsyncram.v -- Altera's altsyncram, for simulation: only what
 // sys/sd_card.sv asks of it.  BIDIR_DUAL_PORT, both ports the same width,
 // addresses and write data registered on their port's clock, outputs not

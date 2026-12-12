@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the random number generator. The noise is ring oscillators
 // (skinkmax_rng_noise), one bit a clock; this checks it with the two health
 // tests of NIST SP 800-90B (section 4.4) and folds it into 64-bit words in a

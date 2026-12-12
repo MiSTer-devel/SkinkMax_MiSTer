@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Checks the frames sim/run.sh wrote while running fbtest's simulation build
 (skinkmax-os's fbtest/build-sim/boot1.rom).
 
