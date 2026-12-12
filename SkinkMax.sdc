@@ -43,6 +43,19 @@ set_input_delay  -clock sdram_pin_clk -min  2.5 [get_ports {SDRAM_DQ[*]}]   ;# t
 set_multicycle_path -from [get_clocks sdram_pin_clk] \
     -to [get_clocks {*|pll|pll_inst|altera_pll_i|general[2].gpll~PLL_OUTPUT_COUNTER|divclk}] -setup -end 2
 
+# The card's SPI controller's frame (rtl/skinkmax_spi.sv): clk's side sets
+# fr_* and toggles go on one edge; the shifter reads fr_* only once it sees
+# go toggled, a clk_sd clock later, and while it's pending fr_* stay put
+# (busy). The shifter never takes fr_* on the edge they change, so their
+# hold is checked a clk_sd clock earlier; setup is still the next edge's.
+# The fitter once put fr_byte[3] by sh[3] and missed the default hold by
+# 0.25 ns.
+set_multicycle_path -hold -end 1 \
+    -from [get_registers {*|skinkmax_spi:spi|fr_byte[*] *|skinkmax_spi:spi|fr_half[*]
+                          *|skinkmax_spi:spi|fr_pha *|skinkmax_spi:spi|fr_pol
+                          *|skinkmax_spi:spi|fr_endian}] \
+    -to [get_clocks {*|pll|pll_inst|altera_pll_i|general[4].gpll~PLL_OUTPUT_COUNTER|divclk}]
+
 # Read data's first hop in the fabric, the pins' input registers (dq_r,
 # spread along the chip's top and bottom edges) to dq_f: the fitter alone
 # is told it has 7 ns rather than the clock's 8.57, so it places dq_f
