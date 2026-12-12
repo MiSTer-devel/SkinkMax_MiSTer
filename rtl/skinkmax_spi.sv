@@ -142,7 +142,7 @@ module skinkmax_spi
 	// DMA (skinkmax_dma): a line at a time, to RAM or from it
 	output reg        dma_req = 0,
 	output reg        dma_write = 0,
-	output     [27:0] dma_addr,
+	output     [28:0] dma_addr,
 	output     [63:0] dma_wdata,
 	input       [2:0] dma_beat,
 	input             dma_rvalid,
@@ -865,7 +865,7 @@ assign m_port    = ms == M_LOAD || (ms == M_XFER && !dma_write);
 assign m_word    = {c_buf, m_line[2:0], ms == M_LOAD ? m_w[2:0] : dma_beat};
 assign m_we      = ms == M_XFER && dma_rvalid && !m_abandon;
 assign m_hand    = ms == M_XFER && dma_done && m_last && !m_abandon;
-assign dma_addr  = {cur_addr[21:0], 6'd0};
+assign dma_addr  = {cur_addr[22:0], 6'd0};
 assign dma_wdata = line[dma_beat];
 
 always @(posedge clk) begin

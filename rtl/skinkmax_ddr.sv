@@ -31,10 +31,15 @@
 // enabled: an Avalon burst, once begun, has to be completed. The CPU's reads
 // still in flight then are taken from the DDR3 and dropped.
 //
-// Addresses are byte addresses into the FPGA's DDR3 window, 0x30000000 up
-// (see docs/skink-max.md); the CPU's RAM at 0x80000000 maps onto it. MiSTer's
-// DDRAM port is Avalon-MM with 64-bit words: DDRAM_ADDR is the word address,
-// DDRAM_BUSY is waitrequest, DDRAM_DOUT_READY is readdatavalid.
+// Addresses are byte offsets into the FPGA's DDR3 window, 0x23800000 to the
+// end of the DDR3, 0x3FFFFFFF: 456 MB, the CPU's RAM at 0x80000000 (see
+// skinkmax-os' docs, "Memory"). Below it are the MiSTer's: the scaler's
+// frames from 0x20000000, and from 0x22000000 the ARM Linux's framebuffer
+// (its text console, Ctrl+Alt+F9 on any core) and Main's, 24 MB in all. The
+// window's base is added as an address is taken, so the DDR3 word address
+// leaves from a register. MiSTer's DDRAM port is Avalon-MM with 64-bit words:
+// DDRAM_ADDR is the word address, DDRAM_BUSY is waitrequest,
+// DDRAM_DOUT_READY is readdatavalid.
 
 module skinkmax_ddr #(
 	parameter FETCH_ID = 1,   // ID widths of the caches' buses (rtl/vexii/generate.sh:
@@ -49,7 +54,7 @@ module skinkmax_ddr #(
 	// skinkmax_soc): wr_req is held until wr_done, which is high for the
 	// one cycle the DDR3 takes the write; drop wr_req on that edge
 	input             wr_req,
-	input      [27:0] wr_addr,      // byte offset into the window
+	input      [28:0] wr_addr,      // byte offset into the window
 	input      [63:0] wr_data,
 	input       [7:0] wr_be,
 	output            wr_done,
@@ -79,7 +84,7 @@ module skinkmax_ddr #(
 	// a read's go out on dma_rvalid, in order, word dma_beat.
 	input             dma_req,
 	input             dma_write,
-	input      [27:0] dma_addr,     // byte offset into the window, 64-aligned
+	input      [28:0] dma_addr,     // byte offset into the window, 64-aligned
 	input      [63:0] dma_wdata,
 	output      [2:0] dma_beat,
 	output            dma_rvalid,
@@ -118,7 +123,7 @@ module skinkmax_ddr #(
 	output            DDRAM_WE
 );
 
-localparam [3:0] WINDOW = 4'b0011;  // DDR3 byte address 0x30000000 >> 28
+localparam [28:0] BASE = 29'h0470_0000;  // the window, 0x23800000, in 64-bit words
 localparam BEATS = 8;               // a 64-byte cache line in 64-bit words
 localparam READS = 8;               // read bursts in flight at most: more than
                                     // the caches' and DMA's IDs together (7)
@@ -130,7 +135,7 @@ localparam IDW = FETCH_ID > LSU_ID ? FETCH_ID : LSU_ID;
 typedef enum logic [2:0] {IDLE, SINGLE, BURST_WR, READ_REQ, DMA_WR} state_t;
 state_t state = IDLE;
 
-reg [27:0] addr;
+reg [28:0] waddr;        // the DDR3 word address
 reg [63:0] single_data;  // a single write's, taken with its address
 reg  [7:0] single_be;
 reg  [2:0] beats;        // of the write burst going out
@@ -162,7 +167,7 @@ assign fetch_cmd_ready  = grant_fetch;
 assign lsu_wr_cmd_ready = state == BURST_WR && !DDRAM_BUSY && !cpu_reset;
 wire   wb_beat = state == BURST_WR && (lsu_wr_cmd_valid || cpu_reset);
 
-assign DDRAM_ADDR     = {WINDOW, addr[27:3]};
+assign DDRAM_ADDR     = waddr;
 assign DDRAM_BURSTCNT = state == SINGLE ? 8'd1 : 8'd8;
 assign DDRAM_RD       = state == READ_REQ;
 assign DDRAM_WE       = state == SINGLE || wb_beat || state == DMA_WR;
@@ -206,33 +211,38 @@ assign stat_busy         = state != IDLE || q_count != 0;
 
 wire popped = rd_last;
 
+// A byte offset into the window as a DDR3 word address
+function [28:0] word(input [28:0] off);
+	word = BASE + {3'd0, off[28:3]};
+endfunction
+
 always @(posedge clk) begin
 	lsu_wr_rsp_valid <= 0;
 	case (state)
 		IDLE:
 			if (wr_req) begin
-				addr        <= wr_addr;
+				waddr       <= word(wr_addr);
 				single_data <= wr_data;
 				single_be   <= wr_be;
 				state       <= SINGLE;
 			end else if (grant_wb) begin
-				addr          <= lsu_wr_cmd_address[27:0];
+				waddr         <= word(lsu_wr_cmd_address[28:0]);
 				lsu_wr_rsp_id <= lsu_wr_cmd_id;
 				beats         <= 0;
 				state         <= BURST_WR;
 			end else if (grant_dma) begin
-				addr   <= dma_addr;
+				waddr  <= word(dma_addr);
 				beats  <= 0;
 				rd_src <= SRC_DMA;
 				rd_id  <= 0;
 				state  <= dma_write ? DMA_WR : READ_REQ;
 			end else if (grant_lsu) begin
-				addr   <= lsu_rd_cmd_address[27:0];
+				waddr  <= word(lsu_rd_cmd_address[28:0]);
 				rd_src <= SRC_LSU;
 				rd_id  <= lsu_rd_cmd_id;
 				state  <= READ_REQ;
 			end else if (grant_fetch) begin
-				addr   <= fetch_cmd_address[27:0];
+				waddr  <= word(fetch_cmd_address[28:0]);
 				rd_src <= SRC_FETCH;
 				rd_id  <= fetch_cmd_id;
 				state  <= READ_REQ;

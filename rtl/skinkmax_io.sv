@@ -16,10 +16,11 @@
 //
 // The log: each byte written goes into a strip at the top of the DDR3
 // window, where the ARM side can read it while the core runs (see
-// tools/readlog.sh). At window offset 0x0FFF_0000 is the header, the count
-// of bytes logged (64-bit); the bytes follow from 0x0FFF_0008. The log holds
-// 64K less the header; bytes past that are dropped. It's bring-up
-// scaffolding, so step 1 can show results before there's a screen.
+// tools/readlog.sh). At window offset 0x1C7F_0000 (DDR3 0x3FFF_0000, the
+// CPU's 0x9C7F_0000) is the header, the count of bytes logged (64-bit); the
+// bytes follow from 0x1C7F_0008. The log holds 64K less the header; bytes
+// past that are dropped. It's bring-up scaffolding, so step 1 can show
+// results before there's a screen.
 //
 // The bus carries one access at a time, answered the cycle after it's taken,
 // but for an SDRAM read, answered when its word comes back. Data sits in its
@@ -62,7 +63,7 @@ module skinkmax_io
 
 	// The log's writes into the DDR3 (see skinkmax_ddr)
 	output reg        log_req = 0,
-	output reg [27:0] log_addr,
+	output reg [28:0] log_addr,
 	output reg [63:0] log_data,
 	output reg  [7:0] log_be,
 	input             log_done,
@@ -96,8 +97,8 @@ module skinkmax_io
 	output            sd_rsp_pop
 );
 
-localparam [27:0] LOG_HEADER = 28'hFFF_0000;
-localparam [27:0] LOG_BYTES  = 28'hFFF_0008;
+localparam [28:0] LOG_HEADER = 29'h1C7F_0000;
+localparam [28:0] LOG_BYTES  = 29'h1C7F_0008;
 localparam [15:0] LOG_MAX    = 16'hFFF8;
 
 // Decoded by 64-bit word; the mask picks the bytes within it
@@ -221,7 +222,7 @@ always @(posedge clk)
 `endif
 
 // The log
-wire [27:0] byte_addr = LOG_BYTES + count;
+wire [28:0] byte_addr = LOG_BYTES + count;
 always @(posedge clk) begin
 	if (reset) begin
 		// The header is cleared first, so a run that logs nothing reads as empty

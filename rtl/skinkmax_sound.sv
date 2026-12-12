@@ -56,7 +56,7 @@ module skinkmax_sound
 
 	// DMA (skinkmax_dma): reads only, a line in 8 beats
 	output reg        dma_req = 0,
-	output     [27:0] dma_addr,
+	output     [28:0] dma_addr,
 	input             dma_rvalid,
 	input      [63:0] dma_rdata,
 	input             dma_done,
@@ -96,7 +96,7 @@ reg        discard = 0;
 assign irq = (ie && level <= mark) || (pie && period_hit);
 
 // ---- DMA: a line when there's room ----
-assign dma_addr = {dbase[21:0], 6'd0} + {8'd0, dpos, 6'd0};
+assign dma_addr = {dbase[22:0], 6'd0} + {9'd0, dpos, 6'd0};
 wire   dma_go   = play && dma && !dma_req && dsize != 0 && {1'b0, level} + 12'd8 <= {1'b0, ddepth};
 
 // ---- 48 kHz, exactly: a tick each time RATE adds up past CLK_HZ ----

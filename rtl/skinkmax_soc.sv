@@ -302,7 +302,7 @@ VexiiRiscv cpu
 // ---- Uncached accesses ----
 
 wire        log_req, log_done;
-wire [27:0] log_addr;
+wire [28:0] log_addr;
 wire [63:0] log_data;
 wire  [7:0] log_be;
 
@@ -388,12 +388,12 @@ wire stat_fetch_refill, stat_data_refill, stat_writeback, stat_fetch_wait, stat_
 // ---- DMA: the sound [0] and the card [1] share the DDR3 port's requester ----
 
 wire        dma_req, dma_write, dma_rvalid, dma_done;
-wire [27:0] dma_addr;
+wire [28:0] dma_addr;
 wire [63:0] dma_wdata, dma_rdata;
 wire  [2:0] dma_beat;
 
 wire  [1:0] dc_req, dc_write, dc_rvalid, dc_done;
-wire [27:0] dc_addr [2];
+wire [28:0] dc_addr [2];
 wire [63:0] dc_wdata [2];
 wire  [2:0] dc_beat;
 wire [63:0] dc_rdata;
@@ -424,8 +424,8 @@ skinkmax_ddr ddr
 	.clk(clk),
 	.cpu_reset(cpu_reset),
 	.wr_req(wr_busy),
-	.wr_addr(wr_who == W_LD ? {1'b0, ld_addr[26:3], 3'b000}
-	       : wr_who == W_RP ? {14'd0, rp_i, 3'b000} : log_addr),
+	.wr_addr(wr_who == W_LD ? {2'b0, ld_addr[26:3], 3'b000}
+	       : wr_who == W_RP ? {15'd0, rp_i, 3'b000} : log_addr),
 	.wr_data(wr_who == W_LD ? ld_data : wr_who == W_RP ? rp_q[63:0] : log_data),
 	.wr_be(wr_who == W_LD ? ld_be : wr_who == W_RP ? rp_q[71:64] : log_be),
 	.wr_done(wr_done),

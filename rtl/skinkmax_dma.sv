@@ -7,7 +7,7 @@
 // and the card can.
 //
 // The devices see RAM by its physical address, 0x80000000 up; the DDR3
-// port takes the offset into its window, the address's low 28 bits.
+// port takes the offset into its window, the address's low 29 bits.
 //
 // Linux's DMA code keeps the CPU's data cache out of the way: it cleans
 // (cbo.clean) what a device is to read, and invalidates (cbo.inval) what a
@@ -20,7 +20,7 @@ module skinkmax_dma
 	// The clients: [0] the sound, [1] the card
 	input       [1:0] req,
 	input       [1:0] write,
-	input      [27:0] addr [2],
+	input      [28:0] addr [2],
 	input      [63:0] wdata [2],
 	output      [2:0] beat,
 	output      [1:0] rvalid,
@@ -30,7 +30,7 @@ module skinkmax_dma
 	// The DDR3 port's DMA requester
 	output            dma_req,
 	output            dma_write,
-	output     [27:0] dma_addr,
+	output     [28:0] dma_addr,
 	output     [63:0] dma_wdata,
 	input       [2:0] dma_beat,
 	input             dma_rvalid,
