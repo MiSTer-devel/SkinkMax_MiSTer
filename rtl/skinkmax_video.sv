@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the framebuffer
-// (https://bleach86.github.io/skinkmax-os/hardware/video.html).
+// (https://bleach86.github.io/skinkmax-os/reference/video/).
 //
 // 640x480 at 60 Hz (VGA: 800x525 per frame, negative syncs) from a 25 MHz
 // pixel clock; MiSTer's scaler takes it to HDMI. The picture is read from
