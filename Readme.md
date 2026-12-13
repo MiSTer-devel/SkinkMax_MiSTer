@@ -14,10 +14,11 @@ userland. This repository is its hardware: the MiSTer core.
 ## Using it
 
 Copy the newest `releases/SkinkMax_YYYYMMDD.rbf` to the MiSTer's
-`_Computer` folder, write a card image from skinkmax-os's
-[releases](https://github.com/bleach86/skinkmax-os/releases/latest) to an
-SD card, and load the core. It needs the 128 MB SDRAM board. See
-[What you need](https://bleach86.github.io/skinkmax-os/getting-started/what-you-need.html).
+`_Computer` folder. From skinkmax-os's newest
+[release](https://github.com/bleach86/skinkmax-os/releases/latest), put
+`boot1.rom` in `games/SkinkMax` on the MiSTer and write the card image to
+an SD card for the I/O board's slot. Then load the core. It needs the 128 MB SDRAM board. See
+[What you need](https://bleach86.github.io/skinkmax-os/getting-started/what-you-need/).
 
 ## The hardware
 
@@ -34,8 +35,8 @@ SD card, and load the core. It needs the 128 MB SDRAM board. See
 Each device either has the registers of one Linux already drives (Intel's
 PS/2 core, DesignWare's UART, Goldfish's RTC, the standard CLINT and PLIC)
 or a small driver of Skink Max's own in its kernel. The docs'
-[hardware section](https://bleach86.github.io/skinkmax-os/hardware/overview.html)
-has the address map, the registers and the measurements.
+[programming reference](https://bleach86.github.io/skinkmax-os/reference/machine/)
+has the address map and the registers.
 
 ## What's here
 
