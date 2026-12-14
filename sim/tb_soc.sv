@@ -14,7 +14,11 @@
 //     from A12/A11, as the board wires it; the board's delays D_CLK (the
 //     chip's clock), D_OUT (our pins to the chip) and D_IN (back).
 //   * The screen: every frame that differs from the last is written to
-//     FRAMES/frame_NNN.ppm, and each frame's size is checked.
+//     FRAMES/frame_NNN.ppm, and each frame's size is checked, and each
+//     vblank's timing against VGA's: 640x480's (45 lines, vsync negative,
+//     10 lines in) or the 400-line frame's (49 lines, vsync positive, 12
+//     lines in), vsync 2 lines long either way, the frame after it with
+//     the 480 or 400 lines it says.
 //   * The I/O board's SD slot: an SD card in SPI mode (sd_slot_card.sv) holding
 //     the image +sd names, or none (MISO pulled up), with D_SD each way.
 //   * An image mounted in the OSD: +img's file, served by Main (main_sd.sv)
@@ -500,11 +504,18 @@ end
 // ---- The screen ----
 reg [23:0] frame [0:640*480-1];
 reg [23:0] last  [0:640*480-1];
-int x = 0, y = 0, nframes = 0, ndumped = 0, bad_frames = 0;
-reg was_vblank = 0, was_hblank = 0;
+int x = 0, y = 0, nframes = 0, ndumped = 0, bad_frames = 0, last_lines = 0;
+int want_lines = 0;               // what the last vblank said the frame has
+int nblanks = 0, nblanks70 = 0;
+reg was_vblank = 0, was_hblank = 0, was_vsync = 0;
+longint vclk = 0, vb_at = 0;
+longint vs_edge_at [0:7];          // vsync's edges in this vblank
+reg     vs_edge_to [0:7];
+int     vs_edges = 0;
 initial for (int i = 0; i < 640*480; i++) last[i] = 24'hFFFFFF;
 
 always @(posedge clk_vid) begin
+	vclk = vclk + 1;
 	if (!HBlank && !VBlank) begin
 		if (x < 640 && y < 480) frame[y * 640 + x] = {R, G, B};
 		x = x + 1;
@@ -515,20 +526,56 @@ always @(posedge clk_vid) begin
 		y = y + 1;
 	end
 	if (VBlank && !was_vblank) begin
-		if (y != 480) begin
-			if (nframes > 0) begin bad_frames = bad_frames + 1; $display("[SCREEN] frame %0d has %0d lines", nframes, y); end
+		if (y != 480 && y != 400 || want_lines != 0 && y != want_lines) begin
+			if (nframes > 0) begin bad_frames = bad_frames + 1; $display("[SCREEN] frame %0d has %0d lines, not %0d", nframes, y, want_lines); end
 		end else begin
 			bit same;
-			same = 1;
-			for (int i = 0; i < 640*480; i++) if (frame[i] != last[i]) begin same = 0; break; end
-			if (!same) dump();
+			same = y == last_lines;
+			for (int i = 0; i < 640*y && same; i++) if (frame[i] != last[i]) same = 0;
+			if (!same) dump(y);
 		end
 		nframes = nframes + 1;
 		x = 0;
 		y = 0;
+		vb_at = vclk;
+		vs_edges = 0;
+	end
+	if (VBlank && VSync != was_vsync && vs_edges < 8) begin
+		vs_edge_at[vs_edges] = vclk;
+		vs_edge_to[vs_edges] = VSync;
+		vs_edges = vs_edges + 1;
+	end
+	if (!VBlank && was_vblank && nframes > 1) begin
+		// vsync's level as the frame starts is the one it rests at: high,
+		// negative pulses, 640x480's; low, positive, the 400-line frame's.
+		// (A change of frame flips it once in the vblank, toward that.)
+		int lines, at, vs_pulses;
+		longint vs_on, vs_off;
+		reg vs_idle;
+		vs_idle = VSync;
+		vs_pulses = 0;
+		vs_on = 0;
+		vs_off = 0;
+		for (int i = 0; i < vs_edges; i++)
+			if (vs_edge_to[i] != vs_idle) begin
+				vs_pulses = vs_pulses + 1;
+				vs_on = vs_edge_at[i];
+				vs_off = i + 1 < vs_edges ? vs_edge_at[i + 1] : 0;
+			end
+		lines = vs_idle ? 45 : 49;
+		at    = vs_idle ? 10 : 12;
+		nblanks = nblanks + 1;
+		if (!vs_idle) nblanks70 = nblanks70 + 1;
+		if (vclk - vb_at != 800 * lines || vs_pulses != 1 || vs_on - vb_at != 800 * at || vs_off - vs_on != 800 * 2) begin
+			bad_frames = bad_frames + 1;
+			$display("[SCREEN] vblank after frame %0d: %0d clocks, %0d vsyncs, %0d clocks in, %0d long, %s",
+			         nframes, vclk - vb_at, vs_pulses, vs_on - vb_at, vs_off - vs_on, vs_idle ? "negative" : "positive");
+		end
+		want_lines = vs_idle ? 480 : 400;
 	end
 	was_vblank = VBlank;
 	was_hblank = HBlank;
+	was_vsync = VSync;
 end
 
 task bad_line(input int n);
@@ -536,16 +583,17 @@ task bad_line(input int n);
 	$display("[SCREEN] frame %0d line %0d has %0d pixels", nframes, y, n);
 endtask
 
-task dump;
+task dump(input int lines);
 	int f;
 	string name;
 	name = $sformatf("%s/frame_%03d.ppm", frames_dir, ndumped);
 	f = $fopen(name, "wb");
-	$fwrite(f, "P6\n640 480\n255\n");
-	for (int i = 0; i < 640*480; i++) begin
+	$fwrite(f, "P6\n640 %0d\n255\n", lines);
+	for (int i = 0; i < 640*lines; i++) begin
 		$fwrite(f, "%c%c%c", frame[i][23:16], frame[i][15:8], frame[i][7:0]);
 		last[i] = frame[i];
 	end
+	last_lines = lines;
 	$fclose(f);
 	$display("[SCREEN] frame %0d (cycle %0d) written to %s", nframes, cycle, name);
 	ndumped = ndumped + 1;
@@ -557,7 +605,8 @@ task finish;
 	errs = chip0.errors + chip1.errors + bus_fights + bad_frames + outside + card.errors + main.outside + int'(snd_wrong);
 	$display("SDRAM: chip 0 %0d errors, %0d refreshes, %0d activates; chip 1 %0d errors, %0d refreshes, %0d activates",
 	         chip0.errors, chip0.refreshes, chip0.acts, chip1.errors, chip1.refreshes, chip1.acts);
-	$display("screen: %0d frames, %0d written, %0d bad", nframes, ndumped, bad_frames);
+	$display("screen: %0d frames, %0d written, %0d bad; %0d vblanks checked, %0d of them 70 Hz",
+	         nframes, ndumped, bad_frames, nblanks, nblanks70);
 	if (sd_present) $display("card: %0d errors", card.errors);
 	if (main.mounted) $display("image: %0d requests, %0d sectors read, %0d written, %0d past its end",
 		main.requests, main.reads, main.writes, main.outside);

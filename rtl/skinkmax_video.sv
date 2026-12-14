@@ -2,9 +2,12 @@
 // Skink Max: the framebuffer
 // (https://bleach86.github.io/skinkmax-os/hardware/video.html).
 //
-// 640x480 at 60 Hz (VGA: 800x525 per frame, negative syncs) from a 25 MHz
-// pixel clock; MiSTer's scaler takes it to HDMI. The picture is read from
-// the SDRAM a line ahead of the beam, into a line buffer of two lines.
+// VGA's two frames, from its 25.175 MHz pixel clock: 640x480 at 60 Hz
+// (800x525 a frame, both syncs negative), or the 400-line frame at 70 Hz
+// that VGA's 320x200, 640x400 and 640x350 had (800x449, hsync negative,
+// vsync positive). MiSTer's scaler takes either to HDMI. The picture is
+// read from the SDRAM a line ahead of the beam, into a line buffer of two
+// lines.
 //
 // THE REGISTERS, at 0x1000_1000. MODE, BASE, PITCH and LINES are pending
 // until the next vblank starts, so a picture changes only between frames:
@@ -16,12 +19,16 @@
 //                  [2]   doubled: 320 pixels wide, each line shown twice
 //                  [3]   on (off: the screen is black, or dark blue while
 //                        the CPU runs)
+//                  [4]   lines once: with [2], each line shown once, for
+//                        320x400 and the like
+//                  [5]   70 Hz: the 400-line frame (otherwise 640x480's)
 //   0x008  BASE    the first line's address, in the SDRAM (0x6000_0000 to
 //                  0x67FF_FFFF); a multiple of 4
 //   0x010  PITCH   bytes from one line's start to the next's; a multiple of 4
-//   0x018  LINES   lines in the picture, up to 480 (240 doubled); fewer are
-//                  centred, black above and below (320x200 doubled: 400
-//                  lines, 40 black at the top and bottom)
+//   0x018  LINES   lines in the picture, up to the frame's 480 or 400 (half
+//                  that with each line shown twice); fewer are centred,
+//                  black above and below (320x200 doubled in the 480-line
+//                  frame: 400 lines, 40 black at the top and bottom)
 //   0x020  STATUS  [0]  vblank: set as each vblank starts; write 1 to clear
 //                  [1]  in vblank now (read only)
 //                  [2]  a change pending till the next vblank (read only)
@@ -39,7 +46,9 @@
 // beam clk_vid's. The pending registers become live when clk_vid's vblank
 // reaches clk_sys; clk_vid copies the live ones 20 lines into vblank, when
 // they've settled, and asks clk_mem for each line by a toggle, the line's
-// address and length held till the next.
+// address and length held till the next. A change of frame takes the beam
+// to the same place in the new frame's vblank, so the frame it happens in
+// is whole, with one vsync.
 
 module skinkmax_video
 (
@@ -64,7 +73,7 @@ module skinkmax_video
 	input             fb_dvalid,
 	input      [15:0] fb_data,
 
-	input             clk_vid,      // 25 MHz, one pixel a clock
+	input             clk_vid,      // 25.175 MHz, one pixel a clock
 	output reg        hblank = 0,
 	output reg        vblank = 0,
 	output reg        hsync = 1,
@@ -80,7 +89,7 @@ localparam [1:0] F_C8 = 2'd0, F_RGB565 = 2'd1, F_XRGB8888 = 2'd2;
 // clk_sys: the registers
 // ===================================================================
 
-reg  [3:0] mode_n = 0,  mode_l = 0;
+reg  [5:0] mode_n = 0,  mode_l = 0;
 reg [31:0] base_n = 0,  base_l = 0;
 reg [15:0] pitch_n = 0, pitch_l = 0;
 reg  [8:0] lines_n = 0, lines_l = 0;
@@ -117,7 +126,7 @@ always @(posedge clk_sys) begin
 		end
 		if (reg_sel && reg_write)
 			case (reg_offset)
-				12'h000: begin mode_n  <= 4'(merge(64'(mode_n), reg_wdata, reg_mask));   pending <= 1; end
+				12'h000: begin mode_n  <= 6'(merge(64'(mode_n), reg_wdata, reg_mask));   pending <= 1; end
 				12'h008: begin base_n  <= 32'(merge(64'(base_n), reg_wdata, reg_mask));  pending <= 1; end
 				12'h010: begin pitch_n <= 16'(merge(64'(pitch_n), reg_wdata, reg_mask)); pending <= 1; end
 				12'h018: begin lines_n <= 9'(merge(64'(lines_n), reg_wdata, reg_mask));  pending <= 1; end
@@ -157,9 +166,9 @@ end
 reg  [9:0] h = 0, v = 0;
 reg        vbl_t = 0;
 
-// The live registers, copied in mid-vblank
+// The live registers, copied early in vblank, before the vsync
 reg  [1:0] fmt = 0;
-reg        dbl = 0, on = 0;
+reg        dbl = 0, dbl_lines = 0, on = 0, hz70 = 0;
 reg [26:0] base = 0;
 reg [15:0] pitch = 0;
 reg  [9:0] height = 0;     // output lines in the picture
@@ -179,30 +188,44 @@ reg [26:0] req_addr = 0;
 reg        req_half = 0;
 reg [10:0] req_words = 0;
 
-wire [9:0] y1   = v == 10'd524 ? 10'd0 : v + 1'd1;
-wire [9:0] row1 = y1 - top;
-wire       vis1 = on && y1 < 10'd480 && y1 >= top && row1 < height;
-wire       new1 = vis1 && !(dbl && row1[0]);
-wire [8:0] src1 = dbl ? row1[9:1] : row1[8:0];
+// The frame: its lines shown, its last line, its first and last of vsync
+wire [9:0] shown = hz70 ? 10'd400 : 10'd480;
+wire [9:0] last  = hz70 ? 10'd448 : 10'd524;
+wire [9:0] vs_at = hz70 ? 10'd412 : 10'd490;
+wire [9:0] settle = shown + 10'd8;    // where the live registers are copied
 
-wire [8:0] lines_c  = lines_l > 9'd480 ? 9'd480 : lines_l;
-wire [9:0] height_c = mode_l[2] ? (lines_c > 9'd240 ? 10'd480 : {lines_c, 1'b0}) : {1'b0, lines_c};
+wire [9:0] y1   = v >= last ? 10'd0 : v + 1'd1;
+wire [9:0] row1 = y1 - top;
+wire       vis1 = on && y1 < shown && y1 >= top && row1 < height;
+wire       new1 = vis1 && !(dbl_lines && row1[0]);
+wire [8:0] src1 = dbl_lines ? row1[9:1] : row1[8:0];
+
+// The next frame's, from the registers being copied
+wire       hz70_c   = mode_l[5];
+wire [9:0] shown_c  = hz70_c ? 10'd400 : 10'd480;
+wire       dbll_c   = mode_l[2] && !mode_l[4];
+wire [9:0] lines_c  = {1'b0, lines_l} > shown_c ? shown_c : {1'b0, lines_l};
+wire [9:0] height_c = dbll_c ? (lines_c > (shown_c >> 1) ? shown_c : {lines_c[8:0], 1'b0}) : lines_c;
 
 always @(posedge clk_vid) begin
 	h <= h == 10'd799 ? 10'd0 : h + 1'd1;
-	if (h == 10'd799) v <= v == 10'd524 ? 10'd0 : v + 1'd1;
+	if (h == 10'd799) v <= v >= last ? 10'd0 : v + 1'd1;
 
-	if (h == 10'd0 && v == 10'd480) vbl_t <= ~vbl_t;
+	if (h == 10'd0 && v == shown) vbl_t <= ~vbl_t;
 
-	// The live registers, settled since vblank began
-	if (h == 10'd0 && v == 10'd500) begin
+	// The live registers, settled since vblank began; a new frame goes on
+	// from the same place in its own vblank, ahead of its vsync
+	if (h == 10'd0 && v == settle) begin
 		fmt    <= mode_l[1:0];
 		dbl    <= mode_l[2];
+		dbl_lines <= dbll_c;
 		on     <= mode_l[3];
+		hz70   <= hz70_c;
+		if (hz70_c != hz70) v <= shown_c + 10'd8;
 		base   <= base_l[26:0];
 		pitch  <= pitch_l;
 		height <= height_c;
-		top    <= (10'd480 - height_c) >> 1;
+		top    <= (shown_c - height_c) >> 1;
 		words  <= (mode_l[2] ? 11'd160 : 11'd320) << (mode_l[1:0] == F_C8 ? 0 : mode_l[1:0] == F_RGB565 ? 1 : 2);
 	end
 
@@ -247,8 +270,8 @@ always @(posedge clk_vid) begin
 	p1_sub  <= px[1:0];
 	p1_show <= h < 10'd640 && cur_vis;
 	p1_on   <= on;
-	s1      <= {h >= 10'd640, v >= 10'd480,
-	            !(h >= 10'd656 && h < 10'd752), !(v >= 10'd490 && v < 10'd492)};
+	s1      <= {h >= 10'd640, v >= shown,
+	            !(h >= 10'd656 && h < 10'd752), (v >= vs_at && v < vs_at + 10'd2) == hz70};
 
 	// 2: the palette, or the colour itself
 	pal_q_even <= pal_even[idx[7:1]];

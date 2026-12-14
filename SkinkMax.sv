@@ -175,7 +175,7 @@ hps_io #(.CONF_STR(CONF_STR), .PS2DIV(2500), .PS2WE(1)) hps_io
 ///////////////////////   CLOCKS   ///////////////////////////////
 
 // clk_sys: the CPU and everything on its buses, the DDR3 port included.
-// clk_vid: 640x480's pixel clock.
+// clk_vid: VGA's pixel clock, 25.175 MHz, from a PLL of its own (rtl/pll_vid.v).
 // clk_mem: the SDRAM's, 116.67 MHz (skinkmax_sdram's TCK_PS).
 // clk_opl: the OPL3's, 12.727 MHz (rtl/opl3's CLK_FREQ).
 // clk_sd:  the card's SPI shifter, 140 MHz: twice clk_sys, its edges in step
@@ -188,10 +188,18 @@ pll pll
 	.refclk(CLK_50M),
 	.rst(0),
 	.outclk_0(clk_sys),
-	.outclk_1(clk_vid),
+	.outclk_1(),          // 25 MHz, the beam's before pll_vid
 	.outclk_2(clk_mem),
 	.outclk_3(clk_opl),
 	.outclk_4(clk_sd)
+);
+
+pll_vid pll_vid
+(
+	.refclk(CLK_50M),
+	.rst(0),
+	.outclk_0(clk_vid),
+	.locked()
 );
 
 wire remount;
