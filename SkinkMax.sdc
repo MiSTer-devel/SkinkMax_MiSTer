@@ -10,10 +10,11 @@ derive_clock_uncertainty
 # card's SPI controller (rtl/skinkmax_spi.sv) crosses between the two as
 # one clock's paths, so they're one group and timed against each other.
 #   general[0]  clk_sys, 70 MHz: the CPU, the DDR3 port
-#   general[1]  clk_vid, 25 MHz: 640x480's pixels
+#   general[1]  25 MHz, unused: the beam's clock before pll_vid
 #   general[2]  clk_mem, 116.67 MHz: the SDRAM, with the chip's clock
 #   general[3]  clk_opl, 12.727 MHz: the OPL3 (rtl/skinkmax_opl3.sv)
 #   general[4]  clk_sd, 140 MHz: the card's SPI shifter
+# and pll_vid's one, clk_vid, 25.175 MHz: VGA's pixels (rtl/pll_vid.v).
 create_generated_clock -name sdram_pin_clk -invert \
     -source [get_pins {emu|pll|pll_inst|altera_pll_i|general[2].gpll~PLL_OUTPUT_COUNTER|divclk}] \
     [get_ports {SDRAM_CLK}]
@@ -22,9 +23,25 @@ set_clock_groups -asynchronous \
     -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk \
                         *|pll|pll_inst|altera_pll_i|general[4].gpll~PLL_OUTPUT_COUNTER|divclk}] \
     -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[1].gpll~PLL_OUTPUT_COUNTER|divclk}] \
+    -group [get_clocks {*|pll_vid|altera_pll_i|*|divclk}] \
     -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[2].gpll~PLL_OUTPUT_COUNTER|divclk \
                         sdram_pin_clk}] \
     -group [get_clocks {*|pll|pll_inst|altera_pll_i|general[3].gpll~PLL_OUTPUT_COUNTER|divclk}]
+
+# pll_vid's clock against the framework's: sys_top.sdc parts the core's
+# clocks from its own by the main PLL's name alone, which this one's
+# doesn't match. Its crossings, CLK_VIDEO into the scaler and the rest, are
+# the framework's, as the main PLL's clk_vid's were.
+set_clock_groups -exclusive \
+    -group [get_clocks {*|pll_vid|altera_pll_i|*|divclk}] \
+    -group [get_clocks {pll_hdmi|pll_hdmi_inst|altera_pll_i|*[0].*|divclk}] \
+    -group [get_clocks {pll_audio|pll_audio_inst|altera_pll_i|*[0].*|divclk}] \
+    -group [get_clocks {spi_sck}] \
+    -group [get_clocks {hdmi_sck}] \
+    -group [get_clocks {*|h2f_user0_clk}] \
+    -group [get_clocks {FPGA_CLK1_50}] \
+    -group [get_clocks {FPGA_CLK2_50}] \
+    -group [get_clocks {FPGA_CLK3_50}]
 
 # The SDRAM (rtl/skinkmax_sdram.sv): Alliance's AS4C32M16SB, -7, its
 # datasheet's (Rev 1.2, March 2020) Table 16, CAS latency 3, as Skink 2's

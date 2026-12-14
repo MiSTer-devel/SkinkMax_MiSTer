@@ -9,8 +9,8 @@ SKINKMAX_OS is the software's repository, skinkmax-os, whose lib/ has the
 font fbtest draws its text in. Each test card is drawn here from its
 description (fbtest/main.c's opening comment), turned into the screen's
 colours by the rules in rtl/skinkmax_video.sv's register notes, and placed
-as the video registers place it (doubled, centred), and every pixel of the
-frame is compared:
+as the video registers place it (doubled, centred, in a frame of 480 lines
+or the 70 Hz frame's 400), and every pixel of the frame is compared:
 
   * XRGB8888: the colour as it is
   * RGB565: each field widened to 8 bits by repeating its top bits
@@ -44,12 +44,17 @@ NAMED = {
 RAMP_STEPS, RAMP_BASE = 48, 64
 C8, RGB565, XRGB8888 = 0, 1, 2
 
+# name, format, 320 wide, lines, each line shown once, 70 Hz
 CARDS = [
-    ("XRGB8888 640x480", XRGB8888, False, 480),
-    ("RGB565 640x480", RGB565, False, 480),
-    ("Indexed 640x480", C8, False, 480),
-    ("Indexed 320x240", C8, True, 240),
-    ("Indexed 320x200", C8, True, 200),
+    ("XRGB8888 640x480", XRGB8888, False, 480, False, False),
+    ("RGB565 640x480", RGB565, False, 480, False, False),
+    ("Indexed 640x480", C8, False, 480, False, False),
+    ("Indexed 320x240", C8, True, 240, False, False),
+    ("Indexed 320x200", C8, True, 200, False, False),
+    ("Indexed 320x400 70 Hz", C8, True, 400, True, True),
+    ("Indexed 640x400 70 Hz", C8, False, 400, False, True),
+    ("RGB565 640x350 70 Hz", RGB565, False, 350, False, True),
+    ("Indexed 320x200 70 Hz", C8, True, 200, False, True),
 ]
 
 
@@ -126,29 +131,33 @@ def card(name, fmt, w, h):
     return img
 
 
-def on_screen(img, doubled):
-    """The 640x480 frame showing img: doubled or not, centred, black around."""
-    s = 2 if doubled else 1
-    frame = [[0] * 640 for _ in range(480)]
-    top = (480 - len(img) * s) // 2
-    for oy in range(len(img) * s):
-        row = img[oy // s]
-        frame[top + oy] = [row[ox // s] for ox in range(640)]
+def on_screen(img, wide, tall, frame_lines):
+    """The 640-wide frame showing img: each pixel twice across if wide, each
+    line twice if tall, centred in frame_lines, black around."""
+    sx, sy = (2 if wide else 1), (2 if tall else 1)
+    frame = [[0] * 640 for _ in range(frame_lines)]
+    top = (frame_lines - len(img) * sy) // 2
+    for oy in range(len(img) * sy):
+        row = img[oy // sy]
+        frame[top + oy] = [row[ox // sx] for ox in range(640)]
     return frame
 
 
 def read_ppm(path):
     data = path.read_bytes()
     head = data.split(b"\n", 3)
-    assert head[0] == b"P6" and head[1] == b"640 480" and head[2] == b"255", path
+    assert head[0] == b"P6" and head[1] in (b"640 480", b"640 400") and head[2] == b"255", path
+    h = int(head[1].split()[1])
     px = head[3]
     return [
         [px[3 * (y * 640 + x)] << 16 | px[3 * (y * 640 + x) + 1] << 8 | px[3 * (y * 640 + x) + 2] for x in range(640)]
-        for y in range(480)
+        for y in range(h)
     ]
 
 
 def wrong(a, b):
+    if len(a) != len(b):
+        return 640 * max(len(a), len(b))
     return sum(1 for ra, rb in zip(a, b) for pa, pb in zip(ra, rb) if pa != pb)
 
 
@@ -160,7 +169,8 @@ def main():
     d = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "sim/frames"
     frames = [(p.name, read_ppm(p)) for p in sorted(d.glob("frame_*.ppm"))]
     expected = [
-        (name, on_screen(card(name, fmt, 320 if dbl else 640, lines), dbl)) for name, fmt, dbl, lines in CARDS
+        (name, on_screen(card(name, fmt, 320 if wide else 640, lines), wide, wide and not once, 400 if hz70 else 480))
+        for name, fmt, wide, lines, once, hz70 in CARDS
     ]
     failed = 0
     at = 0
@@ -182,7 +192,7 @@ def main():
     flips = frames[at:]
     for fname, f in flips:
         sq = sum(1 for row in f for p in row if p in (NAMED[c] for c in range(BAR + 1, BAR + 7)) and p != 0xFFFFFF)
-        border = all(f[0][x] == 0xFFFFFF and f[479][x] == 0xFFFFFF for x in range(640)) and all(
+        border = len(f) == 480 and all(f[0][x] == 0xFFFFFF and f[479][x] == 0xFFFFFF for x in range(640)) and all(
             f[y][0] == 0xFFFFFF and f[y][639] == 0xFFFFFF for y in range(480)
         )
         ok = sq == 64 * 64 and border

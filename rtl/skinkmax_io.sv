@@ -12,7 +12,7 @@
 //   0x1000_3000  the devices on the dev port, a 4K page each: the clock,
 //   -0x1000_FFFF the keyboard, the mouse and pads, the sound, the random
 //                number generator, the serial port, the DDR3 port's
-//                counters, the OPL3 (skinkmax_soc)
+//                counters, the OPL3, the GUS (skinkmax_soc)
 //   0x6000_0000  the SDRAM, 128 MB (skinkmax_sdram)
 //
 // The log: each byte written goes into a strip at the top of the DDR3
@@ -24,7 +24,8 @@
 // results before there's a screen.
 //
 // The bus carries one access at a time, answered the cycle after it's taken,
-// but for an SDRAM read, answered when its word comes back. Data sits in its
+// but for an SDRAM read, answered when its word comes back, and a device
+// read the device holds with dev_rwait, answered when it lets go. Data sits in its
 // byte lanes of the 64-bit word, as the mask shows.
 //
 // The SDRAM's accesses go through a FIFO into its clock. A write is answered
@@ -47,7 +48,7 @@ module skinkmax_io
 	input      [31:0] cmd_address,
 	input      [63:0] cmd_data,
 	input       [7:0] cmd_mask,
-	output reg        rsp_valid = 0,
+	output            rsp_valid,
 	output reg [63:0] rsp_data,
 	output reg        rsp_error,
 
@@ -81,6 +82,7 @@ module skinkmax_io
 	input      [63:0] dev_rdata,
 	input             dev_error,
 	input             dev_busy,     // hold the access: dev_offset's device can't take it yet
+	input             dev_rwait,    // from the cycle after a read's dev_sel: its rdata isn't ready
 
 	// The video registers (skinkmax_video)
 	output            video_sel,
@@ -125,11 +127,19 @@ reg [15:0] count = 0;
 reg sd_wait = 0;
 reg sd_orphan = 0;
 
+// The answer's timing (below): the access answered now, and a device read
+// whose device is holding its word
+reg        rsp_now = 0;
+reg        dev_read = 0;     // the access answered now is a device read
+reg        dev_hold = 0;
+wire       dev_late = rsp_now && dev_read && dev_rwait;
+
 assign cmd_ready = !(is_log && cmd_write && lstate != L_IDLE)
                 && !(is_sdram && sd_full)
                 && !(is_video && cmd_write && !sd_done)
                 && !(is_dev && dev_busy)
-                && !sd_wait;
+                && !sd_wait
+                && !dev_hold && !dev_late;
 wire take = cmd_valid && cmd_ready;
 
 assign video_sel    = take && is_video;
@@ -177,15 +187,21 @@ skinkmax_plic plic
 	.eip({s_external, m_external})
 );
 
-// The answer: a cycle after the access is taken, or the SDRAM's word
+// The answer: a cycle after the access is taken, or the SDRAM's word, or a
+// device's, when it stops holding it (dev_late, then dev_hold till it's ready)
 typedef enum logic [2:0] {FROM_OTHER, FROM_CLINT, FROM_PLIC, FROM_VIDEO, FROM_SPI, FROM_DEV, FROM_SDRAM} from_t;
 from_t from = FROM_OTHER;
 reg [63:0] other_rdata;
 reg        other_error;
+assign rsp_valid = rsp_now ? !dev_late : dev_hold && !dev_rwait;
 always @(posedge clk) begin
-	rsp_valid   <= take && !reset && !(is_sdram && !cmd_write);
-	from        <= is_clint ? FROM_CLINT : is_plic ? FROM_PLIC : is_video ? FROM_VIDEO
-	             : is_spi ? FROM_SPI : is_dev ? FROM_DEV : FROM_OTHER;
+	rsp_now     <= take && !reset && !(is_sdram && !cmd_write);
+	dev_read    <= take && is_dev && !cmd_write;
+	if (dev_late && !reset) dev_hold <= 1;
+	if (dev_hold && (!dev_rwait || reset)) dev_hold <= 0;
+	if (!dev_hold && !dev_late)
+		from    <= is_clint ? FROM_CLINT : is_plic ? FROM_PLIC : is_video ? FROM_VIDEO
+		         : is_spi ? FROM_SPI : is_dev ? FROM_DEV : FROM_OTHER;
 	other_rdata <= is_tb ? TIMEBASE_HZ : 64'd0;
 	other_error <= !(is_clint || is_log || is_tb || is_rst || is_sdram) || (is_tb && cmd_write);
 	reboot      <= take && !reset && is_rst && cmd_write && cmd_mask[1:0] == 2'b11
@@ -197,7 +213,7 @@ always @(posedge clk) begin
 		sd_wait   <= 0;
 		sd_orphan <= 0;
 		if (!sd_orphan && !reset) begin
-			rsp_valid   <= 1;
+			rsp_now     <= 1;
 			from        <= FROM_SDRAM;
 			other_rdata <= sd_rsp_data;
 			other_error <= 0;

@@ -22,15 +22,15 @@ an SD card for the I/O board's slot. Then load the core. It needs the 128 MB SDR
 
 ## The hardware
 
-| Part    | What it is                                                                         |
-| ------- | ---------------------------------------------------------------------------------- |
-| CPU     | VexiiRiscv, RV64IMAFDC with an MMU, bit manipulation and AES, 70 MHz, 32 KB caches |
-| Memory  | 456 MB of the DE10-Nano's DDR3; 128 MB SDRAM for video                             |
-| Video   | 640×480 at 60 Hz; 8-, 16- and 32-bit pixels; 320×240 doubled                       |
-| Sound   | 48 kHz stereo by DMA, and a YMF262 (OPL3) FM synthesiser                           |
-| Storage | the I/O board's SD card slot, or a card image from the OSD                         |
-| Input   | the MiSTer's keyboard, mouse and six pads                                          |
-| Network | a serial port to the MiSTer's ARM side, for PPP                                    |
+| Part    | What it is                                                                                             |
+| ------- | ------------------------------------------------------------------------------------------------------ |
+| CPU     | VexiiRiscv, RV64IMAFDC with an MMU, bit manipulation and AES, 70 MHz, 32 KB caches                     |
+| Memory  | 456 MB of the DE10-Nano's DDR3; 128 MB SDRAM for video                                                 |
+| Video   | 640×480 at 60 Hz, and VGA's 400-line frame at 70 Hz; 8-, 16- and 32-bit pixels; 320-wide modes doubled |
+| Sound   | 48 kHz stereo by DMA, a YMF262 (OPL3) FM synthesiser and a Gravis Ultrasound (GF1)                     |
+| Storage | the I/O board's SD card slot, or a card image from the OSD                                             |
+| Input   | the MiSTer's keyboard, mouse and six pads                                                              |
+| Network | a serial port to the MiSTer's ARM side, for PPP                                                        |
 
 Each device either has the registers of one Linux already drives (Intel's
 PS/2 core, DesignWare's UART, Goldfish's RTC, the standard CLINT and PLIC)
@@ -48,7 +48,7 @@ has the address map and the registers.
 | `rtl/sd_wcache.sv`    | the OSD-mounted card image's sectors, written behind and read ahead |
 | `rtl/vexii/`          | the CPU, generated from VexiiRiscv, and how to regenerate it        |
 | `rtl/opl3/`           | Greg Taylor's opl3_fpga, the YMF262                                 |
-| `rtl/pll*`            | the core's PLL                                                      |
+| `rtl/pll*`            | the core's PLLs: the system clocks and the 70 Hz pixel clock        |
 | `sys/`                | MiSTer's framework, from Template_MiSTer                            |
 | `sim/`                | Verilator simulation of the machine and its parts                   |
 | `tools/`              | the bring-up log reader, the RNG's health-test cutoffs              |

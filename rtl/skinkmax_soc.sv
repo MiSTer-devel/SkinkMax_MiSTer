@@ -313,7 +313,7 @@ wire        video_sel, video_error;
 wire        spi_sel, spi_error, spi_irq;
 wire [10:0] spi_offset;
 wire [63:0] spi_rdata;
-wire        dev_sel, dev_error, dev_busy;
+wire        dev_sel, dev_error, dev_busy, dev_rwait;
 wire [15:0] dev_offset;
 wire [63:0] dev_rdata;
 wire [11:0] video_offset;
@@ -356,6 +356,7 @@ skinkmax_io #(.TIMEBASE_HZ(CLK_HZ)) io
 	.dev_rdata(dev_rdata),
 	.dev_error(dev_error),
 	.dev_busy(dev_busy),
+	.dev_rwait(dev_rwait),
 	.video_sel(video_sel),
 	.video_offset(video_offset),
 	.video_rdata(video_rdata),
@@ -490,6 +491,10 @@ wire        cpu_empty, cpu_pop, rsp_push;
 wire [96:0] cpu_entry;
 wire [63:0] rsp_data;
 wire  [1:0] sd_dqm;
+wire        gus_mem_valid, gus_mem_write, gus_mem_take, gus_mem_rvalid;
+wire [25:0] gus_mem_addr;
+wire [15:0] gus_mem_wdata, gus_mem_rdata;
+wire  [1:0] gus_mem_mask;
 
 skinkmax_afifo #(.W(97), .AW(3)) sd_cmd_fifo
 (
@@ -534,6 +539,14 @@ skinkmax_sdram sdram
 	.cpu_pop(cpu_pop),
 	.rsp_push(rsp_push),
 	.rsp_data(rsp_data),
+	.gus_valid(gus_mem_valid),
+	.gus_write(gus_mem_write),
+	.gus_addr(gus_mem_addr),
+	.gus_wdata(gus_mem_wdata),
+	.gus_mask(gus_mem_mask),
+	.gus_take(gus_mem_take),
+	.gus_rvalid(gus_mem_rvalid),
+	.gus_rdata(gus_mem_rdata),
 	.sd_cs_n(SDRAM_nCS),
 	.sd_ras_n(SDRAM_nRAS),
 	.sd_cas_n(SDRAM_nCAS),
@@ -549,31 +562,32 @@ assign {SDRAM_DQMH, SDRAM_DQML} = sd_dqm;
 
 // Device interrupts, the PLIC's sources: 1 the video's vblank, 2 the card's
 // SPI controller, 3 the clock's alarm, 4 the keyboard, 5 the mouse and
-// pads, 6 the sound, 7 the serial port, 8 the OPL3's timers
-wire video_irq, rtc_irq, kbd_irq, input_irq, sound_irq, uart_irq, opl3_irq;
-assign irq = {23'd0, opl3_irq, uart_irq, sound_irq, input_irq, kbd_irq, rtc_irq, spi_irq, video_irq};
+// pads, 6 the sound, 7 the serial port, 8 the OPL3's timers, 9 the GUS
+wire video_irq, rtc_irq, kbd_irq, input_irq, sound_irq, uart_irq, opl3_irq, gus_irq;
+assign irq = {22'd0, gus_irq, opl3_irq, uart_irq, sound_irq, input_irq, kbd_irq, rtc_irq, spi_irq, video_irq};
 
 // ---- The devices on the dev port, a 4K page each ----
 
 localparam [3:0] PAGE_RTC = 3, PAGE_KBD = 4, PAGE_INPUT = 5, PAGE_SOUND = 6, PAGE_RNG = 7,
-                 PAGE_UART = 8, PAGE_MEMSTAT = 9, PAGE_OPL3 = 10;
+                 PAGE_UART = 8, PAGE_MEMSTAT = 9, PAGE_OPL3 = 10,
+                 PAGE_GUS = 11;
 wire [3:0] page = dev_offset[15:12];
 reg  [3:0] page_was;
 always @(posedge clk) if (dev_sel) page_was <= page;
 
-// Pages 11 to 15 have nothing: they read 0 and answer an error
-wire [63:0] rtc_rdata, kbd_rdata, input_rdata, sound_rdata, rng_rdata, uart_rdata, memstat_rdata, opl3_rdata;
-wire        rtc_error, kbd_error, input_error, sound_error, rng_error, uart_error, memstat_error, opl3_error;
+// Pages 12 to 15 have nothing: they read 0 and answer an error
+wire [63:0] rtc_rdata, kbd_rdata, input_rdata, sound_rdata, rng_rdata, uart_rdata, memstat_rdata, opl3_rdata, gus_rdata;
+wire        rtc_error, kbd_error, input_error, sound_error, rng_error, uart_error, memstat_error, opl3_error, gus_error;
 assign dev_rdata = page_was == PAGE_RTC ? rtc_rdata : page_was == PAGE_KBD ? kbd_rdata
                  : page_was == PAGE_INPUT ? input_rdata : page_was == PAGE_SOUND ? sound_rdata
                  : page_was == PAGE_RNG ? rng_rdata : page_was == PAGE_UART ? uart_rdata
                  : page_was == PAGE_MEMSTAT ? memstat_rdata : page_was == PAGE_OPL3 ? opl3_rdata
-                 : 64'd0;
+                 : page_was == PAGE_GUS ? gus_rdata : 64'd0;
 assign dev_error = page_was == PAGE_RTC ? rtc_error : page_was == PAGE_KBD ? kbd_error
                  : page_was == PAGE_INPUT ? input_error : page_was == PAGE_SOUND ? sound_error
                  : page_was == PAGE_RNG ? rng_error : page_was == PAGE_UART ? uart_error
                  : page_was == PAGE_MEMSTAT ? memstat_error : page_was == PAGE_OPL3 ? opl3_error
-                 : 1'b1;
+                 : page_was == PAGE_GUS ? gus_error : 1'b1;
 
 skinkmax_rtc #(.CLK_HZ(CLK_HZ)) rtc
 (
@@ -627,7 +641,7 @@ skinkmax_input input_
 	.analog_r(analog_r)
 );
 
-wire [15:0] pcm_l, pcm_r, opl3_l, opl3_r;
+wire [15:0] pcm_l, pcm_r, opl3_l, opl3_r, gus_l, gus_r;
 wire        mix_cut;    // the sum below is held at an end (counted in skinkmax_opl3)
 
 assign dc_write[0] = 0;
@@ -654,8 +668,9 @@ skinkmax_sound #(.CLK_HZ(CLK_HZ[31:0])) sound
 	.right(pcm_r)
 );
 
-wire        opl3_busy;
-assign dev_busy = dev_offset[15:12] == PAGE_OPL3 && opl3_busy;
+wire        opl3_busy, gus_busy, gus_rwait;
+assign dev_busy  = dev_offset[15:12] == PAGE_OPL3 && opl3_busy || dev_offset[15:12] == PAGE_GUS && gus_busy;
+assign dev_rwait = page_was == PAGE_GUS && gus_rwait;
 
 skinkmax_opl3 opl3
 (
@@ -676,13 +691,40 @@ skinkmax_opl3 opl3
 	.mix_cut(mix_cut)
 );
 
-// The two summed, held at the ends of 16 bits
-wire signed [16:0] mix_l = $signed(pcm_l) + $signed(opl3_l);
-wire signed [16:0] mix_r = $signed(pcm_r) + $signed(opl3_r);
-function [15:0] clamp(input signed [16:0] s);
-	clamp = s[16] == s[15] ? s[15:0] : s[16] ? 16'h8000 : 16'h7FFF;
+skinkmax_gus #(.CLK_HZ(CLK_HZ[27:0])) gus
+(
+	.clk(clk),
+	.clk_mem(clk_mem),
+	.reset(cpu_reset),
+	.sel(dev_sel && page == PAGE_GUS),
+	.write(io_cmd_write),
+	.offset(dev_offset[11:0]),
+	.wdata(io_cmd_data),
+	.mask(io_cmd_mask),
+	.rdata(gus_rdata),
+	.rerror(gus_error),
+	.busy(gus_busy),
+	.rwait(gus_rwait),
+	.irq(gus_irq),
+	.left(gus_l),
+	.right(gus_r),
+	.mem_valid(gus_mem_valid),
+	.mem_write(gus_mem_write),
+	.mem_addr(gus_mem_addr),
+	.mem_wdata(gus_mem_wdata),
+	.mem_mask(gus_mem_mask),
+	.mem_take(gus_mem_take),
+	.mem_rvalid(gus_mem_rvalid),
+	.mem_rdata(gus_mem_rdata)
+);
+
+// The three summed, held at the ends of 16 bits
+wire signed [17:0] mix_l = $signed(pcm_l) + $signed(opl3_l) + $signed(gus_l);
+wire signed [17:0] mix_r = $signed(pcm_r) + $signed(opl3_r) + $signed(gus_r);
+function [15:0] clamp(input signed [17:0] s);
+	clamp = s > 18'sd32767 ? 16'h7FFF : s < -18'sd32768 ? 16'h8000 : s[15:0];
 endfunction
-assign mix_cut = mix_l[16] != mix_l[15] || mix_r[16] != mix_r[15];
+assign mix_cut = mix_l > 18'sd32767 || mix_l < -18'sd32768 || mix_r > 18'sd32767 || mix_r < -18'sd32768;
 always @(posedge clk) begin
 	audio_l <= clamp(mix_l);
 	audio_r <= clamp(mix_r);

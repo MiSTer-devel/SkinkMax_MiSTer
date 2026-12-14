@@ -8,6 +8,10 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_ddr.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_dma.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_sdram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_soc.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/gus/spram.sv
+set_global_assignment -name VERILOG_FILE rtl/gus/gf1.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_gus.sv
+set_global_assignment -name VERILOG_FILE rtl/pll_vid.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_video.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_rtc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_ps2.sv
