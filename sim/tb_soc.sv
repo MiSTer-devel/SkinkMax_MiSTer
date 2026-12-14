@@ -238,9 +238,9 @@ initial if ($value$plusargs("img=%s", img_path)) begin
 end
 
 // ---- The DDR3 ----
-localparam longint WINDOW_BASE  = 64'h3000_0000 / 8;   // DDRAM_ADDR of the window's start
-localparam longint WINDOW_WORDS = (256 << 20) / 8;     // all of it, 256M
-localparam longint LOG_HEADER   = 64'h0FFF_0000 / 8;   // the log, a window word index
+localparam longint WINDOW_BASE  = 64'h2380_0000 / 8;   // DDRAM_ADDR of the window's start
+localparam longint WINDOW_WORDS = (256 << 20) / 8;     // its first 256M of 456: the tests' RAM
+localparam longint LOG_HEADER   = 64'h1C7F_0000 / 8;   // the log, a window word index
 localparam int     LOG_WORDS    = 'h10000 / 8;
 localparam int     READ_LATENCY = 20;
 
