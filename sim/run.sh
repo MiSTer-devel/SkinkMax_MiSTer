@@ -45,12 +45,12 @@ SRC="rtl/vexii/VexiiRiscv.v rtl/skinkmax_cdc.sv rtl/skinkmax_clint.sv rtl/skinkm
 	rtl/opl3/calc_phase_inc.sv rtl/opl3/calc_envelope_shift.sv rtl/opl3/calc_rhythm_phase.sv
 	rtl/opl3/tremolo.sv rtl/opl3/vibrato.sv rtl/opl3/phase_generator.sv rtl/opl3/envelope_generator.sv
 	rtl/opl3/operator.sv rtl/opl3/control_operators.sv rtl/opl3/dac_prep.sv rtl/opl3/channels.sv
-	rtl/opl3/opl3.sv
+	rtl/opl3/opl3.sv rtl/gus/spram.sv rtl/gus/gf1.v rtl/skinkmax_gus.sv
 	sim/sdram_chip.sv sim/sd_slot_card.sv sim/tb_soc.sv"
 if [ ! -x $OBJ/Vtb_soc ] || [ -n "$(find $SRC -newer $OBJ/Vtb_soc)" ]; then
 	mkdir -p $OBJ
-	# MiSTer's hps_io and sd_card use names before declaring them, which
-	# Quartus takes
+	# MiSTer's hps_io and sd_card, and gf1.v, use names before declaring
+	# them, which Quartus takes
 	# shellcheck disable=SC2086
 	$V --binary --timing -j 8 -O3 -Wno-fatal -Wno-lint -Wno-style -Wno-USEBEFOREDECL -Wno-PROCASSWIRE \
 		--x-assign unique --x-initial unique \

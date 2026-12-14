@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the SDRAM board, video memory ("Video memory: the SDRAM" in
 // https://bleach86.github.io/skinkmax-os/hardware/memory.html).
-// Two users: the framebuffer's scanout, reading runs of words, and
-// the CPU's uncached accesses at 0x6000_0000, a 64-bit word at a time.
+// Three users: the framebuffer's scanout, reading runs of words, the
+// CPU's uncached accesses at 0x6000_0000, a 64-bit word at a time, and the
+// GUS (skinkmax_gus): its sample memory, read 8 words (16 bytes, a line of
+// its cache) at a time and written a word at a time.
 //
 // THE CHIPS. MiSTer's 128 MB board: two of Alliance's AS4C32M16SB (-7), each
 // 32M x 16: 4 banks of 8192 rows of 1024 columns. The board has one chip
@@ -38,9 +40,11 @@
 // the row is closed and precharged (tRC, tRAS + tRP, tWR + tRP), so any bank
 // of either chip is ready for it. In order of priority, when one ends:
 //   1. a refresh, when one's owed: both chips, one edge apart
-//   2. the scanout's run (up to 64 words, within a row), or the CPU's access,
+//   2. the GUS's line or word: its chip may be waiting for it
+//   3. the scanout's run (up to 64 words, within a row), or the CPU's access,
 //      taking turns when both wait
-// A run of 64 words takes 70 edges, a CPU access 10 (read) or 11 (write).
+// A run of 64 words takes 70 edges, a CPU access 10 (read) or 11 (write),
+// a GUS line 14.
 //
 // There's no reset: the chips are set up once, after the 200 us the
 // datasheet asks for from power-up.
@@ -70,6 +74,15 @@ module skinkmax_sdram
 	output reg        cpu_pop = 0,
 	output reg        rsp_push = 0, // a read's word
 	output reg [63:0] rsp_data = 0,
+	// The GUS: a line read or a word written, held till taken
+	input             gus_valid,
+	input             gus_write,
+	input      [25:0] gus_addr,     // a 16-bit word; a read's, 8-aligned
+	input      [15:0] gus_wdata,
+	input       [1:0] gus_mask,     // {high byte, low byte}
+	output reg        gus_take = 0, // a pulse
+	output reg        gus_rvalid = 0, // a read's 8 words, in order
+	output reg [15:0] gus_rdata = 0,
 
 	// The pins. SkinkMax.sv makes DQ's tristate and the chip's clock.
 	output reg        sd_cs_n = 0,
@@ -129,6 +142,8 @@ localparam integer END_READ_MIN  = max2(T_RC, T_RAS + T_RP);
 localparam integer END_READ_ADD  = T_RCD + max2(T_RP, 1);   // plus the run's words
 localparam integer END_CPU_READ  = max2(END_READ_MIN, END_READ_ADD + 4);
 localparam integer END_CPU_WRITE = max2(T_RC, max2(T_RCD + 3 + T_WR, T_RAS) + T_RP);
+localparam integer END_GUS_READ  = max2(END_READ_MIN, END_READ_ADD + 8);
+localparam integer END_GUS_WRITE = max2(T_RC, max2(T_RCD + T_WR, T_RAS) + T_RP);
 localparam integer END_REF       = 1 + T_RFC;
 
 // ---- Setting the chips up ----
@@ -146,8 +161,8 @@ reg [9:0] rcnt = 0;
 reg [3:0] owed = 0;
 
 // ---- The access under way ----
-localparam [1:0] OP_NONE = 2'd0, OP_REF = 2'd1, OP_FB = 2'd2, OP_CPU = 2'd3;
-reg  [1:0] op = OP_NONE;
+localparam [2:0] OP_NONE = 3'd0, OP_REF = 3'd1, OP_FB = 3'd2, OP_CPU = 3'd3, OP_GUS = 3'd4;
+reg  [2:0] op = OP_NONE;
 reg  [6:0] remain = 0;     // edges till the next may start, less one
 reg        ref2 = 0;       // the second chip's REFRESH is next
 reg  [1:0] rw_wait = 0;    // edges till the first READ or WRITE
@@ -161,17 +176,18 @@ reg        cpu_last = 0;   // the CPU had the last turn
 // The scheduling decision, at an edge with nothing under way
 wire idle   = ready && op == OP_NONE;
 wire do_ref = idle && owed != 0;
-wire do_fb  = idle && !do_ref && fb_valid && (cpu_last || !cpu_valid);
-wire do_cpu = idle && !do_ref && !do_fb && cpu_valid;
+wire do_gus = idle && !do_ref && gus_valid;
+wire do_fb  = idle && !do_ref && !do_gus && fb_valid && (cpu_last || !cpu_valid);
+wire do_cpu = idle && !do_ref && !do_gus && !do_fb && cpu_valid;
 
-wire [25:0] new_addr = do_fb ? fb_addr : {cpu_addr, 2'b00};
+wire [25:0] new_addr = do_gus ? gus_addr : do_fb ? fb_addr : {cpu_addr, 2'b00};
 initial if (T_RCD < 2 || T_RCD > 4) $error("skinkmax_sdram: tRCD of %0d edges", T_RCD);
-wire  [6:0] new_n    = do_fb ? fb_len : 7'd4;
+wire  [6:0] new_n    = do_gus ? (gus_write ? 7'd1 : 7'd8) : do_fb ? fb_len : 7'd4;
 wire  [6:0] fb_end_n = 7'(END_READ_ADD) + fb_len;
 wire  [6:0] fb_end   = fb_end_n > 7'(END_READ_MIN) ? fb_end_n : 7'(END_READ_MIN);
 
 // A READ or WRITE this edge, and the run's last
-wire        in_rw = (op == OP_FB || op == OP_CPU) && rw_wait == 0 && rw_left != 0;
+wire        in_rw = (op == OP_FB || op == OP_CPU || op == OP_GUS) && rw_wait == 0 && rw_left != 0;
 wire        last  = rw_left == 7'd1;
 
 // Read data: which READs are coming back, CAP edges after they reach the
@@ -179,7 +195,7 @@ wire        last  = rw_left == 7'd1;
 // the pins' input registers, then dq_f, then fb_data or rsp_data. fb_data
 // and rsp_data sit by their users, across the chip, too far for one hop at
 // this clock, so dq_f is a stop on the way
-reg  [CAP+2:0] rv = 0, rfb = 0;
+reg  [CAP+2:0] rv = 0, rfb = 0, rgus = 0;
 reg   [15:0] dq_r = 0;     // in the pins' input registers
 reg   [15:0] dq_f = 0;     // dq_r, an edge later, in the fabric
 reg    [1:0] rwords = 0;
@@ -192,6 +208,7 @@ always @(posedge clk) begin
 	nx_dq_oe <= 0;
 	fb_take  <= 0;
 	cpu_pop  <= 0;
+	gus_take <= 0;
 
 	// ---- Setting up ----
 	if (!ready) begin
@@ -233,18 +250,20 @@ always @(posedge clk) begin
 		{nx_ras_n, nx_cas_n, nx_we_n} <= C_REF;
 		nx_cs_n <= 0;
 	end
-	if (do_fb || do_cpu) begin
-		op       <= do_fb ? OP_FB : OP_CPU;
-		remain   <= (do_fb ? fb_end : cpu_write ? 7'(END_CPU_WRITE) : 7'(END_CPU_READ)) - 7'd2;
+	if (do_gus || do_fb || do_cpu) begin
+		op       <= do_gus ? OP_GUS : do_fb ? OP_FB : OP_CPU;
+		remain   <= (do_gus ? (gus_write ? 7'(END_GUS_WRITE) : 7'(END_GUS_READ))
+		           : do_fb ? fb_end : cpu_write ? 7'(END_CPU_WRITE) : 7'(END_CPU_READ)) - 7'd2;
 		rw_wait  <= 2'(T_RCD - 1);
 		rw_left  <= new_n;
-		wr       <= do_cpu && cpu_write;
+		wr       <= do_gus ? gus_write : do_cpu && cpu_write;
 		col      <= new_addr[9:0];
-		wdata    <= cpu_wdata;
-		wmask    <= cpu_mask;
-		cpu_last <= do_cpu;
+		wdata    <= do_gus ? {48'd0, gus_wdata} : cpu_wdata;
+		wmask    <= do_gus ? {6'd0, gus_mask} : cpu_mask;
+		if (!do_gus) cpu_last <= do_cpu;
 		fb_take  <= do_fb;
 		cpu_pop  <= do_cpu;
+		gus_take <= do_gus;
 		{nx_ras_n, nx_cas_n, nx_we_n} <= C_ACT;
 		nx_cs_n  <= new_addr[25];
 		nx_ba    <= new_addr[11:10];
@@ -291,10 +310,13 @@ always @(posedge clk) begin
 	dq_f <= dq_r;
 	rv   <= {rv[CAP+1:0], in_rw && !wr};
 	rfb  <= {rfb[CAP+1:0], op == OP_FB};
-	fb_dvalid <= rv[CAP+2] && rfb[CAP+2];
-	fb_data   <= dq_f;
-	rsp_push  <= 0;
-	if (rv[CAP+2] && !rfb[CAP+2]) begin
+	rgus <= {rgus[CAP+1:0], op == OP_GUS};
+	fb_dvalid  <= rv[CAP+2] && rfb[CAP+2];
+	fb_data    <= dq_f;
+	gus_rvalid <= rv[CAP+2] && rgus[CAP+2];
+	gus_rdata  <= dq_f;
+	rsp_push   <= 0;
+	if (rv[CAP+2] && !rfb[CAP+2] && !rgus[CAP+2]) begin
 		rsp_data <= {dq_f, rsp_data[63:16]};
 		rwords   <= rwords + 1'd1;
 		rsp_push <= rwords == 2'd3;
