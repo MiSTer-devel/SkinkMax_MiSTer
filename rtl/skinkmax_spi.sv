@@ -188,6 +188,9 @@ reg        eng_req;        // a byte for the shifter
 reg  [7:0] eng_tx;         // the byte to send
 reg        eng_ack;        // a byte went, and eng_rx came in
 reg  [7:0] eng_rx;
+// What the engine asks of eng_rx, worked out as it's loaded: compared
+// where they're used, they were the slowest path to wait_n
+reg        eng_rx_00, eng_rx_ff, eng_rx_fe;
 
 // ---- The shifter ----
 // It's on clk_sd. Being in step with clk, signals cross either way as one
@@ -272,6 +275,9 @@ reg  [1:0] full;           // a buffer holds a block (read: for the CPU;
                            // write: for the engine)
 reg  [9:0] k;              // bytes so far: of the command, the block, ...
 reg [31:0] wait_n;         // bytes waited
+reg        wait_end;       // wait_n == etimeout, a clock late: wait_n
+                           // changes with a byte sent, and the next byte
+                           // takes far longer than a clock to come back
 reg  [6:0] crc7;
 reg [15:0] crc16;
 reg [15:0] got_crc;
@@ -484,8 +490,11 @@ always @(posedge clk) begin
 			busy      <= 0;
 			done_seen <= done_t;
 			if (f_eng) begin
-				eng_rx  <= rx_byte;
-				eng_ack <= 1;
+				eng_rx    <= rx_byte;
+				eng_rx_00 <= rx_byte == 8'h00;
+				eng_rx_ff <= rx_byte == 8'hFF;
+				eng_rx_fe <= rx_byte == 8'hFE;
+				eng_ack   <= 1;
 			end else if (!f_dir && rx_n != 8) begin
 				// A full receive FIFO keeps what it has; the byte is lost
 				rxq[rx_wr] <= rx_byte;
@@ -499,6 +508,8 @@ always @(posedge clk) begin
 		      - (pop ? 1'd1 : 1'd0);
 
 		// ---- The engine ----
+		wait_end <= wait_n == etimeout;
+
 		// The CPU hands a buffer over, or DMA does
 		if (((sel && write && offset == 11'hA0 && lo) || m_hand) && (reading || writing)) begin
 			full[c_buf] <= writing;
@@ -562,10 +573,10 @@ always @(posedge clk) begin
 			// Busy: bytes until one isn't 0x00. Then the command's done,
 			// or the written block is, or the multiple-block write.
 			E_BUSY: if (eng_ack) begin
-				if (eng_rx != 8'h00) begin
+				if (!eng_rx_00) begin
 					if (writing) after_block(e_count);
 					else finish(ERR_NONE);
-				end else if (wait_n == etimeout)
+				end else if (wait_end)
 					finish(ERR_BUSY);
 				else begin
 					wait_n <= wait_n + 1'd1;
@@ -582,16 +593,16 @@ always @(posedge clk) begin
 			end
 			E_RD_TOKEN: if (eng_ack) begin
 				first_poll <= 0;
-				if (eng_rx == 8'hFE) begin
+				if (eng_rx_fe) begin
 					es     <= E_RD_DATA;
 					k      <= 0;
 					crc16  <= 0;
 					b_addr <= {e_buf, 9'd0};
 					send(8'hFF);
-				end else if (eng_rx != 8'hFF && !(first_poll && eng_rx == 8'h00)) begin
+				end else if (!eng_rx_ff && !(first_poll && eng_rx_00)) begin
 					r2 <= eng_rx;
 					finish(ERR_TOKEN);
-				end else if (wait_n == etimeout)
+				end else if (wait_end)
 					finish(ERR_NO_TOKEN);
 				else begin
 					wait_n <= wait_n + 1'd1;
