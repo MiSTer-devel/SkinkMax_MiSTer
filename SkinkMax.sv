@@ -71,7 +71,7 @@ localparam CONF_STR = {
 	// them but counts them when it works out which item was picked
 	// (menu.cpp, MENU_GENERIC_MAIN2), so above the resets they took their
 	// place and the OSD's resets did nothing
-	"J1,A,B,X,Y,L,R,Select,Start;",
+	"J,A,B,X,Y,L,R,Select,Start;",
 	"jn,A,B,X,Y,L,R,Select,Start;",
 	"v,0;", // [optional] config version 0-99. 
 	        // If CONF_STR options are changed in incompatible way, then change version number too,
