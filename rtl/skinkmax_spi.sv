@@ -280,10 +280,20 @@ reg        wait_end;       // wait_n == etimeout, a clock late: wait_n
                            // takes far longer than a clock to come back
 reg  [6:0] crc7;
 reg [15:0] crc16;
-reg [15:0] got_crc;
-reg [31:0] resp;           // the bytes after a written block
+reg [31:0] resp;           // the last four bytes in
 reg        first_poll;
 reg        stopping;       // the multiple-block write's stop token went
+// A byte in is acted on in steps, as the next is 24 clocks away at the
+// soonest. eng_ack: it's in eng_rx; a block's data bytes go on at once, so
+// that nothing is lost between them. ack_1: it's in resp too. act: what's
+// asked of it and of the counts is in the registers below, and the engine
+// decides.
+reg        ack_1, act;
+reg        crc_bad;        // the last two bytes aren't crc16
+reg  [4:0] resp_code;      // the data response in resp
+reg        k_last;         // k is at the block's last byte
+reg        all_done;       // e_count is all the blocks
+reg        last_block;     // e_count is all but one
 reg [63:0] reg_q;
 reg        q_buf;
 
@@ -391,8 +401,8 @@ endtask
 
 // After a written block, with the card no longer busy: the next block, the
 // stop token, or done
-task automatic after_block(input [15:0] done);
-	if (done != e_blocks)
+task automatic after_block(input done);
+	if (!done)
 		es <= E_WR_WAIT;
 	else if (e_multi && !stopping) begin
 		es       <= E_WR_STOP;
@@ -404,7 +414,16 @@ endtask
 
 always @(posedge clk) begin
 	eng_ack <= 0;
+	ack_1   <= eng_ack && es != E_RD_DATA && es != E_WR_DATA;
+	act     <= ack_1;
 	b_we    <= 0;
+
+	if (eng_ack) resp <= {resp[23:0], eng_rx};
+	crc_bad    <= resp[15:0] != crc16;
+	resp_code  <= data_response(resp);
+	k_last     <= k + 1'd1 == blklen;
+	all_done   <= e_count == e_blocks;
+	last_block <= e_count + 16'd1 == e_blocks;
 
 	if (reset) begin
 		div    <= 12'd3;
@@ -429,6 +448,8 @@ always @(posedge clk) begin
 		f_eng     <= 0;
 		es       <= E_IDLE;
 		eng_req  <= 0;
+		ack_1    <= 0;
+		act      <= 0;
 		ecmd     <= 0;
 		blklen   <= 10'd512;
 		etimeout <= 32'd0;
@@ -520,7 +541,7 @@ always @(posedge clk) begin
 		case (es)
 			E_IDLE: ;
 			// A command: 0xFF, then its six bytes
-			E_CMD: if (eng_ack) begin
+			E_CMD: if (act) begin
 				if (k == 7) begin
 					es <= E_CMD_SKIP;
 					send(8'hFF);
@@ -530,12 +551,12 @@ always @(posedge clk) begin
 					k <= k + 1'd1;
 				end
 			end
-			E_CMD_SKIP: if (eng_ack) begin
+			E_CMD_SKIP: if (act) begin
 				es <= E_CMD_R1;
 				k  <= 0;
 				send(8'hFF);
 			end
-			E_CMD_R1: if (eng_ack) begin
+			E_CMD_R1: if (act) begin
 				if (!eng_rx[7]) begin
 					r1 <= eng_rx;
 					k  <= 0;
@@ -555,7 +576,7 @@ always @(posedge clk) begin
 					send(8'hFF);
 				end
 			end
-			E_CMD_MORE: if (eng_ack) begin
+			E_CMD_MORE: if (act) begin
 				if (e_more == 2'd1) r2 <= eng_rx;
 				else r3 <= {r3[23:0], eng_rx};
 				if (e_more == 2'd1 || k == 3) begin
@@ -572,9 +593,9 @@ always @(posedge clk) begin
 			end
 			// Busy: bytes until one isn't 0x00. Then the command's done,
 			// or the written block is, or the multiple-block write.
-			E_BUSY: if (eng_ack) begin
+			E_BUSY: if (act) begin
 				if (!eng_rx_00) begin
-					if (writing) after_block(e_count);
+					if (writing) after_block(all_done);
 					else finish(ERR_NONE);
 				end else if (wait_end)
 					finish(ERR_BUSY);
@@ -591,7 +612,7 @@ always @(posedge clk) begin
 				first_poll <= 1;
 				send(8'hFF);
 			end
-			E_RD_TOKEN: if (eng_ack) begin
+			E_RD_TOKEN: if (act) begin
 				first_poll <= 0;
 				if (eng_rx_fe) begin
 					es     <= E_RD_DATA;
@@ -614,27 +635,24 @@ always @(posedge clk) begin
 				b_d   <= eng_rx;
 				crc16 <= crc16_byte(crc16, eng_rx);
 				k     <= k + 1'd1;
-				if (k + 1'd1 == blklen) begin
+				if (k_last) begin
 					es <= E_RD_CRC;
 					k  <= 0;
 				end
 				send(8'hFF);
 			end
-			E_RD_CRC: begin
-				if (eng_ack) begin
-					got_crc <= {got_crc[7:0], eng_rx};
-					if (k == 0) begin
-						k <= 1;
-						send(8'hFF);
-					end else if (e_check && {got_crc[7:0], eng_rx} != crc16)
-						finish(ERR_CRC);
-					else begin
-						full[e_buf] <= 1;
-						e_buf       <= !e_buf;
-						e_count     <= e_count + 1'd1;
-						if (e_count + 1'd1 == e_blocks) finish(ERR_NONE);
-						else es <= E_RD_WAIT;
-					end
+			E_RD_CRC: if (act) begin
+				if (k == 0) begin
+					k <= 1;
+					send(8'hFF);
+				end else if (e_check && crc_bad)
+					finish(ERR_CRC);
+				else begin
+					full[e_buf] <= 1;
+					e_buf       <= !e_buf;
+					e_count     <= e_count + 1'd1;
+					if (last_block) finish(ERR_NONE);
+					else es <= E_RD_WAIT;
 				end
 			end
 
@@ -643,12 +661,12 @@ always @(posedge clk) begin
 				es <= E_WR_GAP;
 				send(8'hFF);
 			end
-			E_WR_GAP: if (eng_ack) begin
+			E_WR_GAP: if (act) begin
 				es     <= E_WR_TOKEN;
 				b_addr <= {e_buf, 9'd0};
 				send(e_multi ? 8'hFC : 8'hFE);
 			end
-			E_WR_TOKEN: if (eng_ack) begin
+			E_WR_TOKEN: if (act) begin
 				es    <= E_WR_DATA;
 				k     <= 0;
 				crc16 <= crc16_byte(16'd0, b_byte);
@@ -656,7 +674,7 @@ always @(posedge clk) begin
 				b_addr <= b_addr + 1'd1;
 			end
 			E_WR_DATA: if (eng_ack) begin
-				if (k + 1'd1 == blklen) begin
+				if (k_last) begin
 					es <= E_WR_CRC;
 					k  <= 0;
 					send(crc16[15:8]);
@@ -667,17 +685,16 @@ always @(posedge clk) begin
 					k <= k + 1'd1;
 				end
 			end
-			E_WR_CRC: if (eng_ack) begin
+			E_WR_CRC: if (act) begin
 				es <= E_WR_RESP;
 				k  <= 0;
 				send(crc16[7:0]);
 			end
 			// Four bytes after the CRC: the data response, maybe late
-			E_WR_RESP: if (eng_ack) begin
-				if (k != 0) resp <= {resp[23:0], eng_rx};
+			E_WR_RESP: if (act) begin
 				if (k == 4) begin
-					if (data_response({resp[23:0], eng_rx}) != 5'b00101) begin
-						r2 <= {3'd0, data_response({resp[23:0], eng_rx})};
+					if (resp_code != 5'b00101) begin
+						r2 <= {3'd0, resp_code};
 						finish(ERR_REJECTED);
 					end else begin
 						full[e_buf] <= 0;
@@ -689,7 +706,7 @@ always @(posedge clk) begin
 							wait_n <= 0;
 							send(8'hFF);
 						end else
-							after_block(e_count + 1'd1);
+							after_block(last_block);
 					end
 				end else begin
 					k <= k + 1'd1;
@@ -697,11 +714,11 @@ always @(posedge clk) begin
 				end
 			end
 			// The multiple-block write's stop token, a byte, then busy
-			E_WR_STOP: if (eng_ack) begin
+			E_WR_STOP: if (act) begin
 				es <= E_WR_NBR;
 				send(8'hFF);
 			end
-			E_WR_NBR: if (eng_ack) begin
+			E_WR_NBR: if (act) begin
 				es     <= E_BUSY;
 				wait_n <= 0;
 				send(8'hFF);
@@ -719,6 +736,9 @@ always @(posedge clk) begin
 				if (e_running) finish(ERR_ABORTED);
 				eng_req <= 0;
 			end else if (!e_running) begin
+				// An aborted operation's last byte means nothing to this
+				ack_1    <= 0;
+				act      <= 0;
 				finished <= 0;
 				err      <= ERR_NONE;
 				full     <= 0;
