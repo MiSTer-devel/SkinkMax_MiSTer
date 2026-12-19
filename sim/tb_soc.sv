@@ -32,9 +32,6 @@
 //     host's commands as Main_MiSTer does (user_io.cpp), and once the LEDs
 //     are set, typing A (1C F0 1C); a mouse event every 20,000 cycles and a
 //     pad change every 30,000, in patterns the test checks.
-//   * The sound device's out (before the mix with the OPL3, which is a
-//     clock later): while it plays, each frame must be the next of the
-//     test's pattern (left n, right ~n).
 //
 // The clocks drift against each other (their periods rounded to 1 ps), as
 // the design treats them as unrelated.
@@ -412,26 +409,6 @@ always @(posedge clk_sys) begin
 	end
 end
 
-// ---- The sound out ----
-reg  [31:0] played_was = 0;
-reg  [15:0] snd_next = 0;
-longint     snd_frames = 0, snd_wrong = 0, snd_first = 0, snd_last = 0;
-always @(posedge clk_sys) begin
-	played_was <= soc.sound.played;
-	if (soc.sound.played == 0) snd_next <= 0;
-	else if (soc.sound.play && soc.sound.played == played_was + 1) begin
-		if (soc.pcm_l != snd_next || soc.pcm_r != ~snd_next) begin
-			if (snd_wrong < 10) $display("[SOUND] frame %0d: %04x %04x, expected %04x %04x",
-			                            snd_frames, soc.pcm_l, soc.pcm_r, snd_next, ~snd_next);
-			snd_wrong <= snd_wrong + 1;
-		end
-		if (snd_frames == 0) snd_first <= cycle;
-		snd_last   <= cycle;
-		snd_next   <= soc.pcm_l + 1'd1;
-		snd_frames <= snd_frames + 1;
-	end
-end
-
 // ---- The loader, and Main's reset ----
 string  rom, frames_dir;
 longint max_cycles;
@@ -602,7 +579,7 @@ endtask
 // ---- The end ----
 task finish;
 	int errs;
-	errs = chip0.errors + chip1.errors + bus_fights + bad_frames + outside + card.errors + main.outside + int'(snd_wrong);
+	errs = chip0.errors + chip1.errors + bus_fights + bad_frames + outside + card.errors + main.outside;
 	$display("SDRAM: chip 0 %0d errors, %0d refreshes, %0d activates; chip 1 %0d errors, %0d refreshes, %0d activates",
 	         chip0.errors, chip0.refreshes, chip0.acts, chip1.errors, chip1.refreshes, chip1.acts);
 	$display("screen: %0d frames, %0d written, %0d bad; %0d vblanks checked, %0d of them 70 Hz",
@@ -612,9 +589,6 @@ task finish;
 		main.requests, main.reads, main.writes, main.outside);
 	$display("the core's card: %s", imgcard.img ? "the image" : "the slot's");
 	if (kbd_cmds != 0) $display("keyboard: %0d bytes from the host", kbd_cmds);
-	if (snd_frames != 0)
-		$display("sound: %0d frames, %0d wrong, %0d cycles a frame (70 MHz / 48 kHz = 1458.33)", snd_frames, snd_wrong,
-		         snd_frames > 1 ? (snd_last - snd_first) / (snd_frames - 1) : 0);
 	$display("%s at cycle %0d", errs == 0 ? "PASS" : "FAIL", cycle);
 	$finish;
 endtask

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Skink Max: the devices' way to RAM. The sound (client 0) and the card
-// engine (client 1) each move whole 64-byte lines to or from the DDR3, one
-// line at a time, through the DDR3 port's DMA requester (skinkmax_ddr).
-// This shares it: a client holds req, with the rest, until its done; a
-// line once granted is finished before the other gets a turn. The sound
-// goes first, as it can't wait long (its FIFO is a few milliseconds deep),
-// and the card can.
+// Skink Max: the devices' way to RAM. The card engine (client 0) and the
+// SB16's 8237s (client 1) each move whole 64-byte lines to or from the DDR3,
+// one line at a time, through the DDR3 port's DMA requester (skinkmax_ddr).
+// This shares it: a client holds req, with the rest, until its done; a line
+// once granted is finished before the other gets a turn. The SB16 goes
+// first, as it can't wait long; the card can.
 //
 // The devices see RAM by its physical address, 0x80000000 up; the DDR3
 // port takes the offset into its window, the address's low 29 bits.
@@ -18,7 +17,7 @@ module skinkmax_dma
 (
 	input             clk,
 
-	// The clients: [0] the sound, [1] the card
+	// The clients: [0] the card, [1] the SB16
 	input       [1:0] req,
 	input       [1:0] write,
 	input      [28:0] addr [2],
@@ -40,10 +39,10 @@ module skinkmax_dma
 );
 
 reg busy = 0;
-reg who = 0;      // the client whose line is in progress
+reg who = 0;   // the client whose line is in progress
 
-// A new line goes to the sound if it asks, else the card
-wire pick = req[0] ? 1'b0 : 1'b1;
+// A new line goes to the SB16 if it asks, else the card
+wire pick = req[1];
 wire cur  = busy ? who : pick;
 
 always @(posedge clk) begin

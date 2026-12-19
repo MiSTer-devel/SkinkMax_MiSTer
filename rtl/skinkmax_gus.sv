@@ -2,8 +2,8 @@
 // Skink Max: the Gravis Ultrasound, its GF1 chip as nukeykt's gf1.v (from the
 // GF1's die, by way of MiSTer's ao486; rtl/gus/README.md). 32 voices playing
 // samples from the card's own memory, 1 MB, here the last megabyte of the
-// SDRAM (0x67F0_0000 to the CPU), through a cache. Its samples are summed
-// with the sound's (skinkmax_soc).
+// SDRAM (0x67F0_0000 to the CPU), through a cache. It plays through the
+// SB16's line input (skinkmax_mix).
 //
 // The card's I/O ports are bytes of the page, read and written one at a
 // time, as an ISA card has them at 0x240 and 0x340:

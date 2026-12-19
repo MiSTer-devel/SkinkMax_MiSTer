@@ -87,9 +87,9 @@ module skinkmax_soc
 	input      [15:0] analog_l [6],
 	input      [15:0] analog_r [6],
 
-	// The sound and the OPL3, summed, signed
-	output reg [15:0] audio_l = 0,
-	output reg [15:0] audio_r = 0,
+	// The SB16, the OPL3 and the GUS, mixed, signed
+	output     [15:0] audio_l,
+	output     [15:0] audio_r,
 
 	// The picture, clk_vid's
 	output            HBlank,
@@ -389,7 +389,7 @@ assign log_done = wr_done && wr_who == W_LOG;
 wire stat_fetch_refill, stat_data_refill, stat_writeback, stat_fetch_wait, stat_data_wait,
      stat_wb_wait, stat_busy;
 
-// ---- DMA: the sound [0] and the card [1] share the DDR3 port's requester ----
+// ---- DMA: the card [0] and the SB16 [1] share the DDR3 port's requester ----
 
 wire        dma_req, dma_write, dma_rvalid, dma_done;
 wire [28:0] dma_addr;
@@ -562,32 +562,34 @@ assign {SDRAM_DQMH, SDRAM_DQML} = sd_dqm;
 
 // Device interrupts, the PLIC's sources: 1 the video's vblank, 2 the card's
 // SPI controller, 3 the clock's alarm, 4 the keyboard, 5 the mouse and
-// pads, 6 the sound, 7 the serial port, 8 the OPL3's timers, 9 the GUS
-wire video_irq, rtc_irq, kbd_irq, input_irq, sound_irq, uart_irq, opl3_irq, gus_irq;
-assign irq = {22'd0, gus_irq, opl3_irq, uart_irq, sound_irq, input_irq, kbd_irq, rtc_irq, spi_irq, video_irq};
+// pads, 6 none, 7 the serial port, 8 the OPL3's timers, 9 the GUS,
+// 10 the SB16
+wire sb16_fm;   // the access is to one of the SB16's FM ports
+wire video_irq, rtc_irq, kbd_irq, input_irq, uart_irq, opl3_irq, gus_irq, sb16_irq;
+assign irq = {21'd0, sb16_irq, gus_irq, opl3_irq, uart_irq, 1'b0, input_irq, kbd_irq, rtc_irq, spi_irq, video_irq};
 
 // ---- The devices on the dev port, a 4K page each ----
 
-localparam [3:0] PAGE_RTC = 3, PAGE_KBD = 4, PAGE_INPUT = 5, PAGE_SOUND = 6, PAGE_RNG = 7,
+localparam [3:0] PAGE_RTC = 3, PAGE_KBD = 4, PAGE_INPUT = 5, PAGE_VERSION = 6, PAGE_RNG = 7,
                  PAGE_UART = 8, PAGE_MEMSTAT = 9, PAGE_OPL3 = 10,
-                 PAGE_GUS = 11;
+                 PAGE_GUS = 11, PAGE_SB16 = 12;
 wire [3:0] page = dev_offset[15:12];
 reg  [3:0] page_was;
 always @(posedge clk) if (dev_sel) page_was <= page;
 
-// Pages 12 to 15 have nothing: they read 0 and answer an error
-wire [63:0] rtc_rdata, kbd_rdata, input_rdata, sound_rdata, rng_rdata, uart_rdata, memstat_rdata, opl3_rdata, gus_rdata;
-wire        rtc_error, kbd_error, input_error, sound_error, rng_error, uart_error, memstat_error, opl3_error, gus_error;
+// Pages 13 to 15 have nothing: they read 0 and answer an error
+wire [63:0] rtc_rdata, kbd_rdata, input_rdata, version_rdata, rng_rdata, uart_rdata, memstat_rdata, opl3_rdata, gus_rdata, sb16_rdata;
+wire        rtc_error, kbd_error, input_error, rng_error, uart_error, memstat_error, opl3_error, gus_error, sb16_error;
 assign dev_rdata = page_was == PAGE_RTC ? rtc_rdata : page_was == PAGE_KBD ? kbd_rdata
-                 : page_was == PAGE_INPUT ? input_rdata : page_was == PAGE_SOUND ? sound_rdata
+                 : page_was == PAGE_INPUT ? input_rdata : page_was == PAGE_VERSION ? version_rdata
                  : page_was == PAGE_RNG ? rng_rdata : page_was == PAGE_UART ? uart_rdata
                  : page_was == PAGE_MEMSTAT ? memstat_rdata : page_was == PAGE_OPL3 ? opl3_rdata
-                 : page_was == PAGE_GUS ? gus_rdata : 64'd0;
+                 : page_was == PAGE_GUS ? gus_rdata : page_was == PAGE_SB16 ? sb16_rdata : 64'd0;
 assign dev_error = page_was == PAGE_RTC ? rtc_error : page_was == PAGE_KBD ? kbd_error
-                 : page_was == PAGE_INPUT ? input_error : page_was == PAGE_SOUND ? sound_error
+                 : page_was == PAGE_INPUT ? input_error : page_was == PAGE_VERSION ? 1'b0
                  : page_was == PAGE_RNG ? rng_error : page_was == PAGE_UART ? uart_error
                  : page_was == PAGE_MEMSTAT ? memstat_error : page_was == PAGE_OPL3 ? opl3_error
-                 : page_was == PAGE_GUS ? gus_error : 1'b1;
+                 : page_was == PAGE_GUS ? gus_error : page_was == PAGE_SB16 ? sb16_error : 1'b1;
 
 skinkmax_rtc #(.CLK_HZ(CLK_HZ)) rtc
 (
@@ -641,35 +643,20 @@ skinkmax_input input_
 	.analog_r(analog_r)
 );
 
-wire [15:0] pcm_l, pcm_r, opl3_l, opl3_r, gus_l, gus_r;
+wire [15:0] opl3_l, opl3_r, gus_l, gus_r;
 wire        mix_cut;    // the sum below is held at an end (counted in skinkmax_opl3)
 
-assign dc_write[0] = 0;
-assign dc_wdata[0] = 0;
-
-skinkmax_sound #(.CLK_HZ(CLK_HZ[31:0])) sound
-(
-	.clk(clk),
-	.reset(cpu_reset),
-	.sel(dev_sel && page == PAGE_SOUND),
-	.write(io_cmd_write),
-	.offset(dev_offset[6:0]),
-	.wdata(io_cmd_data),
-	.mask(io_cmd_mask),
-	.rdata(sound_rdata),
-	.rerror(sound_error),
-	.irq(sound_irq),
-	.dma_req(dc_req[0]),
-	.dma_addr(dc_addr[0]),
-	.dma_rvalid(dc_rvalid[0]),
-	.dma_rdata(dc_rdata),
-	.dma_done(dc_done[0]),
-	.left(pcm_l),
-	.right(pcm_r)
-);
+// The version, in [63:56] of +0x08: 0 is a core with the old sound device,
+// whose page this was, and no SB16. The rest reads 0 and ignores writes: that
+// device's driver, in older kernels, still looks for it here
+localparam [7:0] VERSION = 8'd1;
+reg version_was = 0;
+always @(posedge clk) version_was <= dev_offset[11:3] == 9'd1;
+assign version_rdata = version_was ? {VERSION, 56'd0} : 64'd0;
 
 wire        opl3_busy, gus_busy, gus_rwait;
-assign dev_busy  = dev_offset[15:12] == PAGE_OPL3 && opl3_busy || dev_offset[15:12] == PAGE_GUS && gus_busy;
+// The SB16's page has the OPL3's ports too
+assign dev_busy  = (dev_offset[15:12] == PAGE_OPL3 || dev_offset[15:12] == PAGE_SB16) && opl3_busy || dev_offset[15:12] == PAGE_GUS && gus_busy;
 assign dev_rwait = page_was == PAGE_GUS && gus_rwait;
 
 skinkmax_opl3 opl3
@@ -677,9 +664,9 @@ skinkmax_opl3 opl3
 	.clk(clk),
 	.clk_opl(clk_opl),
 	.reset(cpu_reset),
-	.sel(dev_sel && page == PAGE_OPL3),
+	.sel(dev_sel && page == PAGE_OPL3 || sb16_fm),
 	.write(io_cmd_write),
-	.offset(dev_offset[11:0]),
+	.offset(page == PAGE_SB16 ? 12'd0 : dev_offset[11:0]),
 	.wdata(io_cmd_data),
 	.mask(io_cmd_mask),
 	.rdata(opl3_rdata),
@@ -718,17 +705,57 @@ skinkmax_gus #(.CLK_HZ(CLK_HZ[27:0])) gus
 	.mem_rdata(gus_mem_rdata)
 );
 
-// The three summed, held at the ends of 16 bits
-wire signed [17:0] mix_l = $signed(pcm_l) + $signed(opl3_l) + $signed(gus_l);
-wire signed [17:0] mix_r = $signed(pcm_r) + $signed(opl3_r) + $signed(gus_r);
-function [15:0] clamp(input signed [17:0] s);
-	clamp = s > 18'sd32767 ? 16'h7FFF : s < -18'sd32768 ? 16'h8000 : s[15:0];
-endfunction
-assign mix_cut = mix_l > 18'sd32767 || mix_l < -18'sd32768 || mix_r > 18'sd32767 || mix_r < -18'sd32768;
-always @(posedge clk) begin
-	audio_l <= clamp(mix_l);
-	audio_r <= clamp(mix_r);
-end
+assign dc_write[1] = 0;
+assign dc_wdata[1] = 0;
+
+wire [15:0] sb16_l, sb16_r;
+wire  [4:0] vol_master_l, vol_master_r, vol_voice_l, vol_voice_r, vol_midi_l, vol_midi_r;
+wire  [4:0] vol_line_l, vol_line_r;
+wire        vol_line_en_l, vol_line_en_r;
+
+skinkmax_sb16 #(.CLK_HZ(CLK_HZ[31:0])) sb16
+(
+	.clk(clk),
+	.reset(cpu_reset),
+	.sel(dev_sel && page == PAGE_SB16),
+	.write(io_cmd_write),
+	.offset(dev_offset[11:0]),
+	.wdata(io_cmd_data),
+	.mask(io_cmd_mask),
+	.rdata(sb16_rdata),
+	.rerror(sb16_error),
+	.irq(sb16_irq),
+	.fm_sel(sb16_fm),
+	.fm_rdata(opl3_rdata),
+	.dma_req(dc_req[1]),
+	.dma_addr(dc_addr[1]),
+	.dma_beat(dc_beat),
+	.dma_rvalid(dc_rvalid[1]),
+	.dma_rdata(dc_rdata),
+	.dma_done(dc_done[1]),
+	.vol_master_l(vol_master_l), .vol_master_r(vol_master_r),
+	.vol_voice_l(vol_voice_l),   .vol_voice_r(vol_voice_r),
+	.vol_midi_l(vol_midi_l),     .vol_midi_r(vol_midi_r),
+	.vol_line_l(vol_line_l),     .vol_line_r(vol_line_r),
+	.vol_line_en_l(vol_line_en_l), .vol_line_en_r(vol_line_en_r),
+	.left(sb16_l),
+	.right(sb16_r)
+);
+
+skinkmax_mix mix
+(
+	.clk(clk),
+	.vol_master_l(vol_master_l), .vol_master_r(vol_master_r),
+	.vol_voice_l(vol_voice_l),   .vol_voice_r(vol_voice_r),
+	.vol_midi_l(vol_midi_l),     .vol_midi_r(vol_midi_r),
+	.vol_line_l(vol_line_l),     .vol_line_r(vol_line_r),
+	.vol_line_en_l(vol_line_en_l), .vol_line_en_r(vol_line_en_r),
+	.dsp_l(sb16_l),  .dsp_r(sb16_r),
+	.opl3_l(opl3_l), .opl3_r(opl3_r),
+	.gus_l(gus_l),   .gus_r(gus_r),
+	.left(audio_l),  .right(audio_r),
+	.cut(mix_cut)
+);
 
 wire rng_noise;
 skinkmax_rng_noise rng_noise_
@@ -803,14 +830,14 @@ skinkmax_spi spi
 	.rdata(spi_rdata),
 	.rerror(spi_error),
 	.irq(spi_irq),
-	.dma_req(dc_req[1]),
-	.dma_write(dc_write[1]),
-	.dma_addr(dc_addr[1]),
-	.dma_wdata(dc_wdata[1]),
+	.dma_req(dc_req[0]),
+	.dma_write(dc_write[0]),
+	.dma_addr(dc_addr[0]),
+	.dma_wdata(dc_wdata[0]),
 	.dma_beat(dc_beat),
-	.dma_rvalid(dc_rvalid[1]),
+	.dma_rvalid(dc_rvalid[0]),
 	.dma_rdata(dc_rdata),
-	.dma_done(dc_done[1]),
+	.dma_done(dc_done[0]),
 	.sck(SD_SCK),
 	.mosi(SD_MOSI),
 	.cs_n(SD_CS),

@@ -16,7 +16,12 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_video.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_rtc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_ps2.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_input.sv
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_sound.sv
+set_global_assignment -name VERILOG_FILE rtl/sb16/sound.v
+set_global_assignment -name VERILOG_FILE rtl/sb16/sound_dsp.v
+set_global_assignment -name VERILOG_FILE rtl/sb16/dma.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_sb16.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_sb16_rate.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_mix.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_rng.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_uart.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_memstat.sv
