@@ -17,7 +17,7 @@ Copy the newest `releases/SkinkMax_YYYYMMDD.rbf` to the MiSTer's
 `_Computer` folder, write a card image from skinkmax-os's
 [releases](https://github.com/bleach86/skinkmax-os/releases/latest) to an
 SD card, and load the core. It needs the 128 MB SDRAM board. See
-[What you need](https://bleach86.github.io/skinkmax-os/getting-started/what-you-need.html).
+[What you need](https://bleach86.github.io/skinkmax-os/getting-started/what-you-need/).
 
 ## The hardware
 
@@ -26,7 +26,7 @@ SD card, and load the core. It needs the 128 MB SDRAM board. See
 | CPU     | VexiiRiscv, RV64IMAFDC with an MMU, bit manipulation and AES, 70 MHz, 32 KB caches                     |
 | Memory  | 456 MB of the DE10-Nano's DDR3; 128 MB SDRAM for video                                                 |
 | Video   | 640×480 at 60 Hz, and VGA's 400-line frame at 70 Hz; 8-, 16- and 32-bit pixels; 320-wide modes doubled |
-| Sound   | 48 kHz stereo by DMA, a YMF262 (OPL3) FM synthesiser and a Gravis Ultrasound (GF1)                     |
+| Sound   | a Sound Blaster 16 with its OPL3 (YMF262), and a Gravis Ultrasound (GF1) on its line input             |
 | Storage | the I/O board's SD card slot, or a card image from the OSD                                             |
 | Input   | the MiSTer's keyboard, mouse and six pads                                                              |
 | Network | a serial port to the MiSTer's ARM side, for PPP                                                        |
@@ -34,8 +34,28 @@ SD card, and load the core. It needs the 128 MB SDRAM board. See
 Each device either has the registers of one Linux already drives (Intel's
 PS/2 core, DesignWare's UART, Goldfish's RTC, the standard CLINT and PLIC)
 or a small driver of Skink Max's own in its kernel. The docs'
-[hardware section](https://bleach86.github.io/skinkmax-os/hardware/overview.html)
+[hardware section](https://bleach86.github.io/skinkmax-os/reference/machine/)
 has the address map, the registers and the measurements.
+
+### Sound
+
+The sound card is a Sound Blaster 16, from MiSTer's ao486 core: its DSP, its
+mixer and the PC's two DMA controllers.
+
+- **Samples:** 8- or 16-bit, mono or stereo, at 4000 to 48000 Hz. The
+  core brings them to the 48 kHz MiSTer's audio takes, so software plays a
+  sound at its own rate.
+- **FM:** the OPL3 is the card's, at the Sound Blaster's and the AdLib's
+  ports.
+- **Gravis Ultrasound:** a card of its own with 1 MB of sample memory,
+  heard through the Sound Blaster's line input.
+
+All three can play at once. The Sound Blaster's mixer has a volume for each
+and one for the whole.
+
+Sampled sound needs the `linux-skinkmax` package at 6.18.68-r2 or later.
+With an older kernel only the OPL3 and the Ultrasound are heard. Newer
+kernels still drive the sound device of the cores before 20261219.
 
 ## What's here
 
@@ -46,7 +66,9 @@ has the address map, the registers and the measurements.
 | `rtl/skinkmax_*.sv`   | its parts: DDR3, SDRAM, video, sound, OPL3, card, input, UART, ...  |
 | `rtl/sd_wcache.sv`    | the OSD-mounted card image's sectors, written behind and read ahead |
 | `rtl/vexii/`          | the CPU, generated from VexiiRiscv, and how to regenerate it        |
+| `rtl/sb16/`           | the Sound Blaster 16's DSP, mixer and DMA, from ao486_MiSTer        |
 | `rtl/opl3/`           | Greg Taylor's opl3_fpga, the YMF262                                 |
+| `rtl/gus/`            | nukeykt's GF1, the Gravis Ultrasound's chip                         |
 | `rtl/pll*`            | the core's PLLs: the system clocks and the 70 Hz pixel clock        |
 | `sys/`                | MiSTer's framework, from Template_MiSTer                            |
 | `sim/`                | Verilator simulation of the machine and its parts                   |
@@ -61,7 +83,7 @@ has the address map, the registers and the measurements.
 - `sys/pll_q24.qip`, the framework's PLLs for Quartus 24.
 
 The scaler is built without its adaptive scanline filter
-(`MISTER_DISABLE_ADAPTIVE` in `SkinkMax.qsf`). The core takes 80% of the
+(`MISTER_DISABLE_ADAPTIVE` in `SkinkMax.qsf`). The core takes 84% of the
 FPGA, and with the filter in, the scaler's HDMI paths missed timing.
 
 ## Building it
@@ -105,6 +127,8 @@ Verilator 5 with `--timing`. Its comments list the options.
 | Skink Max's own files (with an SPDX line) | GPL-3.0-or-later                              |
 | `sys/` and `SkinkMax.sv`, from MiSTer     | GPL, as each file says                        |
 | `rtl/opl3/`                               | LGPL-3.0-or-later (`rtl/opl3/COPYING.LESSER`) |
+| `rtl/gus/gf1.v`                           | GPL-2.0-or-later                              |
+| `rtl/sb16/`                               | BSD, as each file says                        |
 | `rtl/vexii/VexiiRiscv.v` and its ROMs     | MIT (`rtl/vexii/LICENSE`)                     |
 
 The core as a whole is under the GPL-3.0 (`LICENSE`).
