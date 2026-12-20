@@ -49,6 +49,9 @@ mixer and the PC's two DMA controllers.
   ports.
 - **Gravis Ultrasound:** a card of its own with 1 MB of sample memory,
   heard through the Sound Blaster's line input.
+- **Recording:** the card records what the OPL3 and the Ultrasound play,
+  and can play at the same time. `kew`, the music player, draws its spectrum
+  from it.
 
 All three can play at once. The Sound Blaster's mixer has a volume for each
 and one for the whole.
@@ -56,6 +59,8 @@ and one for the whole.
 Sampled sound needs the `linux-skinkmax` package at 6.18.68-r2 or later.
 With an older kernel only the OPL3 and the Ultrasound are heard. Newer
 kernels still drive the sound device of the cores before 20261219.
+Recording needs a core from 20261220 on and the kernel at 6.18.68-r3 or
+later.
 
 ## What's here
 
