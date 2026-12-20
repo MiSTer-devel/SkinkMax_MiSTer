@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the framebuffer
-// (https://bleach86.github.io/skinkmax-os/hardware/video.html).
+// (https://bleach86.github.io/skinkmax-os/reference/video/).
 //
 // VGA's two frames, from its 25.175 MHz pixel clock: 640x480 at 60 Hz
 // (800x525 a frame, both syncs negative), or the 400-line frame at 70 Hz
