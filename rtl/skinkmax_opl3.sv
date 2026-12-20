@@ -17,7 +17,8 @@
 // 16 bits, from power-on, wrapping:
 //
 //   +0x8  [31:0] by the chip's own sum of its channels; [63:32] where its
-//         sample is added to the sound's (mix_cut, from skinkmax_soc)
+//         sample is summed with the SB16's and the GUS's (mix_cut, from
+//         skinkmax_mix)
 //
 // Every other access answers an error. The chip's timers and its IRQ are
 // there (the status register's bits, and the PLIC's source 8). No write
@@ -43,7 +44,7 @@ module skinkmax_opl3
 
 	output reg [15:0] left = 0,
 	output reg [15:0] right = 0,
-	input             mix_cut    // left or right, summed with the sound, is held at an end
+	input             mix_cut    // left or right, summed with the others, is held at an end
 );
 
 // The port an access is for: a single byte among the first four
@@ -116,7 +117,7 @@ always @(posedge clk) begin
 		if (chip_cut)
 			chip_cuts <= chip_cuts + 1'd1;
 	end
-	// Once a sample, with the sound's sample of the moment
+	// Once a sample, with the others' samples of the moment
 	if (new_sample && mix_cut)
 		mix_cuts <= mix_cuts + 1'd1;
 	if (reset) begin
