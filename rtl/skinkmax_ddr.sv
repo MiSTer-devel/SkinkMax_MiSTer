@@ -9,6 +9,7 @@
 //   4. DMA: a device's line, 64 bytes, read or written (skinkmax_dma)
 //   5. a data-cache refill: a read burst of 8 beats
 //   6. an instruction-cache refill: a read burst of 8 beats
+//   7. the mailbox: a 64-bit word, read or written, uncached (skinkmax_io)
 // A read doesn't hold the port until its data is back: up to READS read
 // bursts are in flight at once, and writes go out between them. The DDR3
 // answers a port's reads in the order they were asked, so a queue of the
@@ -34,7 +35,9 @@
 //
 // Addresses are byte offsets into the FPGA's DDR3 window, 0x23800000 to the
 // end of the DDR3, 0x3FFFFFFF: 456 MB, the CPU's RAM at 0x80000000 (see
-// skinkmax-os' docs, "Memory"). Below it are the MiSTer's: the scaler's
+// skinkmax-os' docs, "Memory"). The mailbox alone is outside it, the 64 KB at
+// 0x1FF00000 where Main_MiSTer's network bridges trade frames with a core.
+// Below the window are the MiSTer's: the scaler's
 // frames from 0x20000000, and from 0x22000000 the ARM Linux's framebuffer
 // (its text console, Ctrl+Alt+F9 on any core) and Main's, 24 MB in all. The
 // window's base is added as an address is taken, so the DDR3 word address
@@ -103,6 +106,18 @@ module skinkmax_ddr #(
 	output reg               lsu_wr_rsp_valid = 0,
 	output reg   [WB_ID-1:0] lsu_wr_rsp_id,
 
+	// The mailbox, a word at a time: mb_req is held, with the rest, until
+	// mb_take, which is high for the cycle they're taken. A read's word comes
+	// on mb_rvalid; one word's read is asked at a time
+	input             mb_req,
+	input             mb_write,
+	input      [15:3] mb_addr,
+	input      [63:0] mb_wdata,
+	input       [7:0] mb_be,
+	output            mb_take,
+	output            mb_rvalid,
+	output     [63:0] mb_rdata,
+
 	// What it's doing, each a clock, for the counters (skinkmax_memstat)
 	output            stat_fetch_refill,  // an instruction-cache refill starts
 	output            stat_data_refill,   // a data-cache refill starts
@@ -125,12 +140,13 @@ module skinkmax_ddr #(
 );
 
 localparam [28:0] BASE = 29'h0470_0000;  // the window, 0x23800000, in 64-bit words
+localparam [28:0] MAILBOX = 29'h03FE_0000;  // 0x1FF00000, in 64-bit words
 localparam BEATS = 8;               // a 64-byte cache line in 64-bit words
-localparam READS = 8;               // read bursts in flight at most: more than
-                                    // the caches' and DMA's IDs together (7)
+localparam READS = 8;               // reads in flight at most: the caches' IDs,
+                                    // DMA's one and the mailbox's one together
 
 // Whose a read is
-localparam [1:0] SRC_FETCH = 2'd0, SRC_LSU = 2'd1, SRC_DMA = 2'd2;
+localparam [1:0] SRC_FETCH = 2'd0, SRC_LSU = 2'd1, SRC_DMA = 2'd2, SRC_MB = 2'd3;
 localparam IDW = FETCH_ID > LSU_ID ? FETCH_ID : LSU_ID;
 
 typedef enum logic [2:0] {IDLE, SINGLE, BURST_WR, READ_REQ, DMA_WR} state_t;
@@ -139,6 +155,8 @@ state_t state = IDLE;
 reg [28:0] waddr;        // the DDR3 word address
 reg [63:0] single_data;  // a single write's, taken with its address
 reg  [7:0] single_be;
+reg        single_mb;    // it's the mailbox's, not wr_req's
+reg        one_beat = 0; // the command is for one word, not a burst of 8
 reg  [2:0] beats;        // of the write burst going out
 reg  [1:0] rd_src;       // the read being asked: whose, and its ID
 reg [IDW-1:0] rd_id;
@@ -161,6 +179,8 @@ wire grant_dma   = idle_free && dma_req && !dma_reading && !(!dma_write && q_ful
 wire grant_lsu   = idle_free && !(dma_req && !dma_reading) && !q_full && lsu_rd_cmd_valid;
 wire grant_fetch = idle_free && !(dma_req && !dma_reading) && !q_full && !lsu_rd_cmd_valid
                    && fetch_cmd_valid;
+assign mb_take   = idle_free && !(dma_req && !dma_reading) && !q_full && !lsu_rd_cmd_valid
+                   && !fetch_cmd_valid && mb_req;
 
 assign lsu_rd_cmd_ready = grant_lsu;
 assign fetch_cmd_ready  = grant_fetch;
@@ -169,7 +189,7 @@ assign lsu_wr_cmd_ready = state == BURST_WR && !DDRAM_BUSY && !cpu_reset;
 wire   wb_beat = state == BURST_WR && (lsu_wr_cmd_valid || cpu_reset);
 
 assign DDRAM_ADDR     = waddr;
-assign DDRAM_BURSTCNT = state == SINGLE ? 8'd1 : 8'd8;
+assign DDRAM_BURSTCNT = one_beat ? 8'd1 : 8'd8;
 assign DDRAM_RD       = state == READ_REQ;
 assign DDRAM_WE       = state == SINGLE || wb_beat || state == DMA_WR;
 assign DDRAM_DIN      = state == SINGLE ? single_data : state == DMA_WR ? dma_wdata : lsu_wr_cmd_data;
@@ -177,7 +197,7 @@ assign DDRAM_BE       = state == SINGLE ? single_be
                       : state == DMA_WR ? 8'hFF
                       : cpu_reset ? 8'h00 : 8'hFF;
 
-assign wr_done = state == SINGLE && !DDRAM_BUSY;
+assign wr_done = state == SINGLE && !single_mb && !DDRAM_BUSY;
 
 wire read_asked = state == READ_REQ && !DDRAM_BUSY;
 
@@ -186,7 +206,7 @@ wire [1:0]     h_src  = q_src[q_head];
 wire [IDW-1:0] h_id   = q_id[q_head];
 wire           h_drop = q_drop[q_head];
 wire           rd_beat = DDRAM_DOUT_READY;  // only reads answer, and only ones asked
-wire           rd_last = rd_beat && rbeats == BEATS - 1;
+wire           rd_last = rd_beat && (rbeats == BEATS - 1 || h_src == SRC_MB);
 
 assign fetch_rsp_valid  = rd_beat && h_src == SRC_FETCH && !h_drop;
 assign lsu_rd_rsp_valid = rd_beat && h_src == SRC_LSU && !h_drop;
@@ -194,6 +214,9 @@ assign fetch_rsp_id     = h_id[FETCH_ID-1:0];
 assign lsu_rd_rsp_id    = h_id[LSU_ID-1:0];
 assign fetch_rsp_data   = DDRAM_DOUT;
 assign lsu_rd_rsp_data  = DDRAM_DOUT;
+
+assign mb_rvalid = rd_beat && h_src == SRC_MB && !h_drop;
+assign mb_rdata  = DDRAM_DOUT;
 
 // The card engine also uses the beat as its buffer's index for a read
 assign dma_beat   = dma_reading ? rbeats : beats;
@@ -220,7 +243,9 @@ endfunction
 always @(posedge clk) begin
 	lsu_wr_rsp_valid <= 0;
 	case (state)
-		IDLE:
+		IDLE: begin
+			one_beat  <= wr_req || mb_take;
+			single_mb <= !wr_req;
 			if (wr_req) begin
 				waddr       <= word(wr_addr);
 				single_data <= wr_data;
@@ -247,7 +272,15 @@ always @(posedge clk) begin
 				rd_src <= SRC_FETCH;
 				rd_id  <= fetch_cmd_id;
 				state  <= READ_REQ;
+			end else if (mb_take) begin
+				waddr       <= {MAILBOX[28:13], mb_addr};
+				single_data <= mb_wdata;
+				single_be   <= mb_be;
+				rd_src      <= SRC_MB;
+				rd_id       <= 0;
+				state       <= mb_write ? SINGLE : READ_REQ;
 			end
+		end
 		SINGLE:
 			if (!DDRAM_BUSY) state <= IDLE;
 		BURST_WR:
@@ -276,7 +309,7 @@ always @(posedge clk) begin
 		q_drop[q_tail] <= 0;
 		q_tail         <= q_tail + 1'd1;
 	end
-	if (rd_beat) rbeats <= rbeats + 1'd1;
+	if (rd_beat && h_src != SRC_MB) rbeats <= rbeats + 1'd1;
 	if (popped) q_head <= q_head + 1'd1;
 	q_count <= q_count + (read_asked ? 4'd1 : 4'd0) - (popped ? 4'd1 : 4'd0);
 
