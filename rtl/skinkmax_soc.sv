@@ -705,13 +705,12 @@ skinkmax_gus #(.CLK_HZ(CLK_HZ[27:0])) gus
 	.mem_rdata(gus_mem_rdata)
 );
 
-assign dc_write[1] = 0;
-assign dc_wdata[1] = 0;
-
 wire [15:0] sb16_l, sb16_r;
 wire  [4:0] vol_master_l, vol_master_r, vol_voice_l, vol_voice_r, vol_midi_l, vol_midi_r;
 wire  [4:0] vol_line_l, vol_line_r;
 wire        vol_line_en_l, vol_line_en_r;
+wire  [3:0] rec_sw_l, rec_sw_r;
+wire [15:0] rec_l, rec_r;
 
 skinkmax_sb16 #(.CLK_HZ(CLK_HZ[31:0])) sb16
 (
@@ -728,7 +727,9 @@ skinkmax_sb16 #(.CLK_HZ(CLK_HZ[31:0])) sb16
 	.fm_sel(sb16_fm),
 	.fm_rdata(opl3_rdata),
 	.dma_req(dc_req[1]),
+	.dma_write(dc_write[1]),
 	.dma_addr(dc_addr[1]),
+	.dma_wdata(dc_wdata[1]),
 	.dma_beat(dc_beat),
 	.dma_rvalid(dc_rvalid[1]),
 	.dma_rdata(dc_rdata),
@@ -738,6 +739,8 @@ skinkmax_sb16 #(.CLK_HZ(CLK_HZ[31:0])) sb16
 	.vol_midi_l(vol_midi_l),     .vol_midi_r(vol_midi_r),
 	.vol_line_l(vol_line_l),     .vol_line_r(vol_line_r),
 	.vol_line_en_l(vol_line_en_l), .vol_line_en_r(vol_line_en_r),
+	.rec_sw_l(rec_sw_l), .rec_sw_r(rec_sw_r),
+	.rec_l(rec_l),       .rec_r(rec_r),
 	.left(sb16_l),
 	.right(sb16_r)
 );
@@ -753,6 +756,8 @@ skinkmax_mix mix
 	.dsp_l(sb16_l),  .dsp_r(sb16_r),
 	.opl3_l(opl3_l), .opl3_r(opl3_r),
 	.gus_l(gus_l),   .gus_r(gus_r),
+	.rec_sw_l(rec_sw_l), .rec_sw_r(rec_sw_r),
+	.rec_l(rec_l),   .rec_r(rec_r),
 	.left(audio_l),  .right(audio_r),
 	.cut(mix_cut)
 );

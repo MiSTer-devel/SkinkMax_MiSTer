@@ -4,6 +4,10 @@
 // input), each by its volume, are summed and go through Master. A sum past 16
 // bits is held at the ends.
 //
+// The input mixer, for recording, takes the FM and the Line after their
+// volumes and before Master: each side sums the ones its switches let in,
+// held at the ends too.
+//
 // One multiplier (ao486's sb_volume) takes the 8 volumes in turn, so its
 // outputs are only in their places when it says valid, once in 8 clocks;
 // they're taken then.
@@ -21,6 +25,11 @@ module skinkmax_mix
 	input signed [15:0] dsp_l,  dsp_r,
 	input signed [15:0] opl3_l, opl3_r,
 	input signed [15:0] gus_l,  gus_r,
+
+	// The input mixer's switches, each {MIDI.L, MIDI.R, Line.L, Line.R}
+	input       [3:0] rec_sw_l, rec_sw_r,
+	output reg [15:0] rec_l = 0,
+	output reg [15:0] rec_r = 0,
 
 	output reg [15:0] left = 0,
 	output reg [15:0] right = 0,
@@ -56,6 +65,25 @@ always @(posedge clk) begin
 		cut   <= over;
 		left  <= master_l;
 		right <= master_r;
+	end
+end
+
+// The volumes' products come one a clock, each first in master_l's place:
+// after valid, Line.R, Line.L, MIDI.R, MIDI.L, the switches' bits 0 to 3
+reg         [2:0] turn = 0;
+reg  signed [17:0] rec_sum_l = 0, rec_sum_r = 0;
+
+always @(posedge clk) begin
+	turn <= valid ? 3'd0 : turn + 1'd1;
+	if (valid) begin
+		rec_sum_l <= 0;
+		rec_sum_r <= 0;
+	end else if (!turn[2]) begin
+		if (rec_sw_l[turn[1:0]]) rec_sum_l <= rec_sum_l + master_l;
+		if (rec_sw_r[turn[1:0]]) rec_sum_r <= rec_sum_r + master_l;
+	end else if (turn == 3'd4) begin
+		rec_l <= clamp(rec_sum_l);
+		rec_r <= clamp(rec_sum_r);
 	end
 end
 

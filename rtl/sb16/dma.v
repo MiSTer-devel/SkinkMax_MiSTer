@@ -27,8 +27,7 @@
  */
 
 // Skink Max: from ao486_MiSTer's rtl/soc/dma.v, with the two channels the
-// SB16 uses, and from memory only. A transfer to memory runs, and stores
-// nothing.
+// SB16 uses. A transfer to memory waits until it's there (mem_written).
 module dma
 (
 	input               clk,
@@ -52,6 +51,9 @@ module dma
 	output reg          mem_read,
 	input               mem_readdatavalid,
 	input      [15:0]   mem_readdata,
+	output reg          mem_write,
+	output reg [15:0]   mem_writedata,
+	input               mem_written,
 
 	/// 8 bit channels
 	
@@ -64,6 +66,7 @@ module dma
 	output              dma_1_ack,
 	output              dma_1_tc,
 	output      [7:0]   dma_1_readdata,
+	input       [7:0]   dma_1_writedata,
 
 	input               dma_2_req,
 	output              dma_2_ack,
@@ -81,6 +84,7 @@ module dma
 	output              dma_5_ack,
 	output              dma_5_tc,
 	output     [15:0]   dma_5_readdata,
+	input      [15:0]   dma_5_writedata,
 
 	input               dma_6_req,
 	output              dma_6_ack,
@@ -137,6 +141,8 @@ end
 
 wire [15:0] dma_sla_address;
 wire        dma_sla_read;
+wire        dma_sla_write;
+wire [15:0] dma_sla_writedata;
 wire  [3:0] sla_req;
 wire  [3:0] sla_busy;
 wire        sla_disabled;
@@ -155,6 +161,9 @@ i8237 #(4'b0010) dma_sla  // Skink Max: channel 1 only
 
 	.dma_address(dma_sla_address),
 	.dma_read(dma_sla_read),
+	.dma_write(dma_sla_write),
+	.dma_writedata(dma_sla_writedata),
+	.dma_written(mem_written),
 	.dma_readdata(mem_readdata),
 	.dma_readdatavalid(mem_readdatavalid),
 	.dma_waitrequest(mem_waitrequest),
@@ -167,6 +176,7 @@ i8237 #(4'b0010) dma_sla  // Skink Max: channel 1 only
 	.ch1_req(dma_1_req),
 	.ch1_ack(dma_1_ack),
 	.ch1_readdata(dma_1_readdata),
+	.ch1_writedata({8'd0, dma_1_writedata}),
 	.ch1_tc(dma_1_tc),
 
 	.ch2_req(dma_2_req),
@@ -187,6 +197,8 @@ i8237 #(4'b0010) dma_sla  // Skink Max: channel 1 only
 
 wire [15:0] dma_mas_address;
 wire        dma_mas_read;
+wire        dma_mas_write;
+wire [15:0] dma_mas_writedata;
 wire  [3:0] mas_req;
 wire  [3:0] mas_busy;
 wire        mas_disabled;
@@ -206,6 +218,9 @@ i8237 #(4'b0010) dma_mas  // Skink Max: channel 5 only, and channel 4's mask
 
 	.dma_address(dma_mas_address),
 	.dma_read(dma_mas_read),
+	.dma_write(dma_mas_write),
+	.dma_writedata(dma_mas_writedata),
+	.dma_written(mem_written),
 	.dma_readdata(mem_readdata),
 	.dma_readdatavalid(mem_readdatavalid),
 	.dma_waitrequest(mem_waitrequest),
@@ -213,6 +228,7 @@ i8237 #(4'b0010) dma_mas  // Skink Max: channel 5 only, and channel 4's mask
 	.ch1_req(dma_5_req),
 	.ch1_ack(dma_5_ack),
 	.ch1_readdata(dma_5_readdata),
+	.ch1_writedata(dma_5_writedata),
 	.ch1_tc(dma_5_tc),
 
 	.ch2_req(dma_6_req),
@@ -238,15 +254,20 @@ always @(posedge clk) begin
 		if(mas_busy[1]) mem_address[23:17] <= mas_page[1][7:1];
 		mem_16bit     <= 1;
 		mem_read      <= dma_mas_read;
+		mem_write     <= dma_mas_write;
+		mem_writedata <= dma_mas_writedata;
 	end
 	else if(sla_busy) begin
 		mem_address[15:0] <= dma_sla_address;
 		if(sla_busy[1]) mem_address[23:16] <= sla_page[1];
 		mem_16bit     <= 0;
 		mem_read      <= dma_sla_read;
+		mem_write     <= dma_sla_write;
+		mem_writedata <= dma_sla_writedata;
 	end
 	else begin
 		mem_read  <= 0;
+		mem_write <= 0;
 	end
 end
 
@@ -283,6 +304,9 @@ module i8237 #(parameter [3:0] CHANS = 4'hF)
 
 	output     [15:0] dma_address,
 	output            dma_read,
+	output            dma_write,
+	output     [15:0] dma_writedata,
+	input             dma_written,
 	input      [15:0] dma_readdata,
 	input             dma_readdatavalid,
 	input             dma_waitrequest,
@@ -295,6 +319,7 @@ module i8237 #(parameter [3:0] CHANS = 4'hF)
 	input             ch1_req,
 	output            ch1_ack,
 	output     [15:0] ch1_readdata,
+	input      [15:0] ch1_writedata,
 	output reg        ch1_tc,
 
 	input             ch2_req,
@@ -330,8 +355,12 @@ always @(posedge clk) {ch3_tc, ch2_tc, ch1_tc, ch0_tc} <= tc;
 
 wire [15:0] dma_ch_address[4];
 wire  [3:0] dma_ch_read;
+wire  [3:0] dma_ch_write;
 
 assign dma_read      = |dma_ch_read;
+assign dma_write     = |dma_ch_write;
+// Skink Max: only channel 1 of either 8237 is built
+assign dma_writedata = ch1_writedata;
 assign dma_address   = dma_ch_address[0] | dma_ch_address[1] | dma_ch_address[2] | dma_ch_address[3];
 
 // Skink Max: declared before the channels use them
@@ -360,6 +389,8 @@ generate
 
 			.dma_address(dma_ch_address[i]),
 			.dma_read(dma_ch_read[i]),
+			.dma_write(dma_ch_write[i]),
+			.dma_written(dma_written),
 			.dma_readdata(dma_readdata),
 			.dma_readdatavalid(dma_readdatavalid),
 			.dma_waitrequest(dma_waitrequest),
@@ -375,6 +406,7 @@ generate
 			assign ack_data[i]         = 0;
 			assign dma_ch_address[i]   = 0;
 			assign dma_ch_read[i]      = 0;
+			assign dma_ch_write[i]     = 0;
 			assign busy[i]             = 0;
 			assign auto[i]             = 0;
 			assign tc[i]               = 0;
@@ -461,6 +493,8 @@ module i8237_chan #(parameter num)
 
 	output reg [15:0] dma_address,
 	output reg        dma_read,
+	output reg        dma_write,
+	input             dma_written,
 	input      [15:0] dma_readdata,
 	input             dma_readdatavalid,
 	input             dma_waitrequest,
@@ -537,6 +571,9 @@ always @(posedge clk) begin
 	else if(state == 2 && ~dma_waitrequest)  state <= 3;
 	else if(state == 3 && dma_readdatavalid) state <= 4;
 
+	else if(state == 1 && transfer == 1)     state <= 6;
+	else if(state == 6 && dma_written)       state <= 4;
+
 	else if(state == 4)                      state <= 5;
 	else if(state == 5)                      state <= 0;
 
@@ -547,6 +584,7 @@ end
 always @(posedge clk) begin
 	if(~rst_n)                               ack <= 0;
 	else if(state == 3 && dma_readdatavalid) ack <= 1;
+	else if(state == 6 && dma_written)       ack <= 1;
 	else if(state == 7)                      ack <= 1;
 	else                                     ack <= 0;
 end
@@ -560,6 +598,12 @@ always @(posedge clk) begin
 	if(!state)                               dma_read <= 0;
 	else if(state == 1 && transfer == 2)     dma_read <= 1;
 	else if(state == 2 && ~dma_waitrequest)  dma_read <= 0;
+end
+
+always @(posedge clk) begin
+	if(!state)                               dma_write <= 0;
+	else if(state == 1 && transfer == 1)     dma_write <= 1;
+	else if(state == 6 && dma_written)       dma_write <= 0;
 end
 
 always @(posedge clk) begin

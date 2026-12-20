@@ -27,11 +27,14 @@
  */
 
 // Skink Max: from ao486_MiSTer's rtl/soc/sound/sound_dsp.v. This is the
-// SB16's own (DSP 4.xx) playback: the Bxh and Cxh commands, the sample rate,
-// pause and go on, and the version. Left out are what nothing here uses: the
-// DSP 1.xx-3.xx playback, ADPCM, the test and identification commands, MIDI
-// and the sound input. Those commands still take their bytes, and do
-// nothing. An input command runs its DMA and interrupts, and stores nothing.
+// SB16's own (DSP 4.xx) playing and recording: the Bxh and Cxh commands, the
+// sample rate, pause and go on, and the version. Left out are what nothing
+// here uses: the DSP 1.xx-3.xx's, ADPCM, the test and identification commands
+// and MIDI. Those commands still take their bytes, and do nothing.
+//
+// The 16-bit transfers (Bxh, D5h, D6h, D9h, 47h) and the 8-bit ones (Cxh,
+// D0h, D4h, DAh, 45h) run apart, each on its own DMA channel, so one can play
+// while the other records, as on the card. Both go at the one sample rate.
 module sound_dsp
 (
 	input             clk,
@@ -41,8 +44,8 @@ module sound_dsp
 	output reg [15:0] sample_rate,
 	input             ce_smp,
 
-	output reg        irq8,
-	output reg        irq16,
+	output            irq8,
+	output            irq16,
 
 	//io slave 0-Fh
 	input       [3:0] io_address,
@@ -54,8 +57,16 @@ module sound_dsp
 	//dma
 	output            dma_req8,
 	output            dma_req16,
-	input             dma_ack,
-	input      [15:0] dma_readdata,
+	input             dma_ack8,
+	input             dma_ack16,
+	input       [7:0] dma_readdata8,
+	input      [15:0] dma_readdata16,
+	output      [7:0] dma_writedata8,
+	output     [15:0] dma_writedata16,
+
+	//the input mixer's, signed, at the ADC
+	input      [15:0] adc_l,
+	input      [15:0] adc_r,
 
 	//audio
 	output reg [15:0] sample_value_l,
@@ -161,25 +172,23 @@ end
 
 // Group 4: DSP configuration
 wire cmd_set_sample_rate        =(cmd == 8'h41 || cmd == 8'h42);
-wire cmd_auto_dma_continue      =(cmd == 8'h45 || cmd == 8'h47);
 
 // Group B: SB16 16-bit DMA mode (DSP v4.xx only)
 // Group C: SB16  8-bit DMA mode (DSP v4.xx only)
-wire cmd_new_dma                =(cmd[7:4] == 4'hB || cmd[7:4] == 4'hC);
-
 // Group D: Miscellaneous
-wire cmd_dma_pause_start        = cmd == 8'hD0 || (cmd == 8'hD5);
-wire cmd_dma_pause_end          = cmd == 8'hD4 || (cmd == 8'hD6);
-wire cmd_auto_dma_exit          = cmd == 8'hDA || (cmd == 8'hD9);
+wire cmd_new16      = cmd[7:4] == 4'hB;
+wire cmd_new8       = cmd[7:4] == 4'hC;
+wire cmd_pause16    = cmd == 8'hD5;
+wire cmd_pause8     = cmd == 8'hD0;
+wire cmd_go_on16    = cmd == 8'hD6;
+wire cmd_go_on8     = cmd == 8'hD4;
+wire cmd_exit16     = cmd == 8'hD9;
+wire cmd_exit8      = cmd == 8'hDA;
+wire cmd_auto16     = cmd == 8'h47;
+wire cmd_auto8      = cmd == 8'h45;
 
 // Group E: DSP identification
 wire cmd_dsp_version            = cmd == 8'hE1;
-
-wire cmd_new_single_output      = cmd_new_dma & ~cmd[2] & ~cmd[3];
-wire cmd_new_auto_output        = cmd_new_dma &  cmd[2] & ~cmd[3];
-wire cmd_new_single_input       = cmd_new_dma & ~cmd[2] &  cmd[3];
-wire cmd_new_auto_input         = cmd_new_dma &  cmd[2] &  cmd[3];
-wire cmd_new_block_size         = cmd_new_dma;
 
 /*
  Cx/Bx - Program 8/16-bit DMA mode digitized sound I/O
@@ -234,15 +243,6 @@ always @(posedge clk) begin
 	else if(read_reply && read_buffer_size) read_buffer[15:8] <= read_buffer[7:0]; // repeat last byte
 end
 
-//------------------------------------------------------------------------------
-
-reg [15:0] block_size;
-always @(posedge clk) begin
-	if(!rst_n)                  block_size <= 16'h07ff;
-	else if(sw_reset)           block_size <= 16'd0;
-	else if(cmd_new_block_size) block_size <= { write_buffer[7:0], write_buffer[15:8] };
-end
-
 //------------------------------------------------------------------------------ sample rate
 
 always @(posedge clk) begin
@@ -250,153 +250,61 @@ always @(posedge clk) begin
 	else if(cmd_set_sample_rate) sample_rate <= write_buffer[15:0];
 end
 
-//------------------------------------------------------------------------------ irq
+//------------------------------------------------------------------------------ the two transfers
 
-always @(posedge clk) begin
-	if(!rst_n || sw_reset)                                     irq8 <= 1'b0;
-	else if((dma_finished || dma_auto_restart) && ~dma_16_req) irq8 <= 1'b1;
-	else if(io_read_valid && io_address == 4'hE)               irq8 <= 1'b0;
-end
+wire       in8, in16;             // it records
+wire       lr8, lr16;             // the side it's moving, 1 the right
+wire       stereo8, stereo16, signed8, signed16;
+wire       played8, played16;     // a sample to play is in, both sides
 
-always @(posedge clk) begin
-	if(!rst_n || sw_reset)                                    irq16 <= 1'b0;
-	else if((dma_finished || dma_auto_restart) && dma_16_req) irq16 <= 1'b1;
-	else if(io_read_valid && io_address == 4'hF)              irq16 <= 1'b0;
-end
-
-//------------------------------------------------------------------------------ dma commands
-
-localparam [4:0] S_IDLE                 = 5'd0;
-localparam [4:0] S_OUT_SINGLE_NEW       = 5'd18;
-localparam [4:0] S_OUT_AUTO_NEW         = 5'd19;
-localparam [4:0] S_IN_SINGLE_NEW        = 5'd20;
-localparam [4:0] S_IN_AUTO_NEW          = 5'd21;
-
-reg [4:0] dma_command;
-
-always @(posedge clk) begin
-	if(!rst_n)                                  dma_command <= S_IDLE;
-	else if(sw_reset)                           dma_command <= S_IDLE;
-
-	else if(cmd_new_single_output)              dma_command <= S_OUT_SINGLE_NEW;
-	else if(cmd_new_auto_output)                dma_command <= S_OUT_AUTO_NEW;
-	else if(cmd_new_single_input)               dma_command <= S_IN_SINGLE_NEW;
-	else if(cmd_new_auto_input)                 dma_command <= S_IN_AUTO_NEW;
-
-	else if(dma_single_start || dma_auto_start) dma_command <= S_IDLE;
-end
-
-//------------------------------------------------------------------------------ dma
-
-wire dma_single_start = dma_restart_possible && (
-	dma_command == S_OUT_SINGLE_NEW  || dma_command == S_IN_SINGLE_NEW
+sound_dsp_dma dma8
+(
+	.clk(clk), .rst_n(rst_n), .sw_reset(sw_reset), .ce_smp(ce_smp),
+	.cmd_new(cmd_new8), .cmd(cmd[3:2]), .params(write_buffer),
+	.cmd_pause(cmd_pause8), .cmd_go_on(cmd_go_on8), .cmd_exit(cmd_exit8), .cmd_auto(cmd_auto8),
+	.irq(irq8), .irq_ack(io_read_valid && io_address == 4'hE),
+	.dma_req(dma_req8), .dma_ack(dma_ack8),
+	.is_input(in8), .stereo(stereo8), .is_signed(signed8), .lr(lr8), .played(played8)
 );
 
-wire dma_auto_start = dma_restart_possible && (
-	dma_command == S_OUT_AUTO_NEW  || dma_command == S_IN_AUTO_NEW
+sound_dsp_dma dma16
+(
+	.clk(clk), .rst_n(rst_n), .sw_reset(sw_reset), .ce_smp(ce_smp),
+	.cmd_new(cmd_new16), .cmd(cmd[3:2]), .params(write_buffer),
+	.cmd_pause(cmd_pause16), .cmd_go_on(cmd_go_on16), .cmd_exit(cmd_exit16), .cmd_auto(cmd_auto16),
+	.irq(irq16), .irq_ack(io_read_valid && io_address == 4'hF),
+	.dma_req(dma_req16), .dma_ack(dma_ack16),
+	.is_input(in16), .stereo(stereo16), .is_signed(signed16), .lr(lr16), .played(played16)
 );
 
-wire dma_new_start = dma_restart_possible && (
-	dma_command == S_OUT_SINGLE_NEW  || dma_command == S_IN_SINGLE_NEW ||
-	dma_command == S_OUT_AUTO_NEW  || dma_command == S_IN_AUTO_NEW
-);
+//------------------------------------------------------------------------------ recording
 
-reg dma_normal_req;
-always @(posedge clk) begin
-	if(!rst_n)                         dma_normal_req <= 1'b0;
-	else if(sw_reset)                  dma_normal_req <= 1'b0;
-	else if(dma_valid)                 dma_normal_req <= 1'b0;
-	else if(dma_in_progress && ce_smp) dma_normal_req <= 1'b1;
-end
+// Both sides of the moment the sample clock ticks. Mono is the left's alone
+reg [15:0] in_l, in_r;
+always @(posedge clk) if(ce_smp) {in_l, in_r} <= {adc_l, adc_r};
 
-wire dma_valid  = dma_normal_req && dma_ack_w;
-wire dma_output = ~dma_is_input && dma_valid;
+wire [15:0] rec16 = lr16 ? in_r : in_l;
+wire  [7:0] rec8  = lr8  ? in_r[15:8] : in_l[15:8];
+assign dma_writedata16 = {rec16[15] ^ ~signed16, rec16[14:0]};
+assign dma_writedata8  = {rec8[7]   ^ ~signed8,  rec8[6:0]};
 
-wire dma_finished = dma_in_progress && ~dma_autoinit && !len_left && (dma_valid|dma_ack_stereo);
+//------------------------------------------------------------------------------ playing
 
-wire dma_auto_restart = dma_in_progress && dma_autoinit && !len_left && (dma_valid|dma_ack_stereo);
-
-// After receiving a new DMA command the DSP will finish transferring any bytes for the current output command,
-// or if DMA has been paused then a new command can start immediately.
-wire dma_restart_possible = ~dma_in_progress || dma_auto_restart;
-
-reg [15:0] len_left;
-always @(posedge clk) begin
-	if(!rst_n)                                              len_left <= 16'd0;
-	else if(sw_reset)                                       len_left <= 16'd0;
-	else if(dma_single_start)                               len_left <= { write_buffer[7:0], write_buffer[15:8] };
-	else if(dma_auto_start || dma_auto_restart)             len_left <= { block_size };
-	else if((dma_valid|dma_ack_stereo) && len_left > 16'd0) len_left <= len_left - 1'd1;
-	else if(dma_finished)                                   len_left <= 16'd0;
-end
-
-reg dma_in_progress;
-always @(posedge clk) begin
-	if(!rst_n)                                                       dma_in_progress <= 1'b0;
-	else if(sw_reset)                                                dma_in_progress <= 1'b0;
-	else if(cmd_dma_pause_start || dma_finished)                     dma_in_progress <= 1'b0;
-	else if(cmd_dma_pause_end || dma_single_start || dma_auto_start) dma_in_progress <= 1'b1;
-end
-
-reg dma_is_input;
-always @(posedge clk) begin
-	if(!rst_n)                                                                dma_is_input <= 1'b0;
-	else if(sw_reset)                                                         dma_is_input <= 1'b0;
-	else if((dma_single_start || dma_auto_start) 
-	 && (   dma_command == S_IN_SINGLE_NEW  || dma_command == S_IN_AUTO_NEW)) dma_is_input <= 1'b1;
-	else if(dma_single_start || dma_auto_start)                               dma_is_input <= 1'b0;
-end
-
-reg dma_autoinit;
-always @(posedge clk) begin
-	if(!rst_n)                     dma_autoinit <= 1'b0;
-	else if(sw_reset)              dma_autoinit <= 1'b0;
-	else if(dma_single_start)      dma_autoinit <= 1'b0;
-	else if(dma_auto_start)        dma_autoinit <= 1'b1;
-	else if(cmd_auto_dma_exit)     dma_autoinit <= 1'b0;
-	else if(cmd_auto_dma_continue) dma_autoinit <= 1'b1;
-end
-
-//------------------------------------------------------------------------------
-
-reg [3:0] dma_format; // 16/8, 0, stereo/mono, signed/unsigned
-always @(posedge clk) begin
-	if(!rst_n || sw_reset)                     dma_format <= 0;
-	else if(dma_new_start)                     dma_format <= {cmd_curr[4], 1'b0, write_buffer[21:20]};
-	else if(dma_single_start | dma_auto_start) dma_format <= 0;
-end
-
-wire   dma_16_req = dma_format[3];
-
-wire   dma_req    = dma_normal_req;
-assign dma_req8   = dma_req & ~dma_16_req;
-assign dma_req16  = dma_req &  dma_16_req;
-
-wire   dma_ack_w      = dma_ack & (~dma_format[1] |  sample_lr);
-wire   dma_ack_stereo = dma_ack & ( dma_format[1] & ~sample_lr);
-
-reg        sample_output;
-reg        sample_lr;
 reg [15:0] sample_dma[2];
 always @(posedge clk) begin
-	sample_lr <= dma_req & (sample_lr ^ (dma_ack & dma_format[1]));
-	sample_output <= dma_output;
-
-	if(dma_ack) begin
-		if(~dma_16_req) sample_dma[sample_lr] <= {dma_readdata[7:0],8'd0};
-		else            sample_dma[sample_lr] <= dma_readdata;
-	end
+	if(dma_ack16 && !in16)    sample_dma[lr16] <= dma_readdata16;
+	else if(dma_ack8 && !in8) sample_dma[lr8]  <= {dma_readdata8, 8'd0};
 end
 
-//------------------------------------------------------------------------------
+reg sample_output, sample_stereo, sample_signed;
+always @(posedge clk) begin
+	sample_output <= played8 | played16;
+	sample_stereo <= played16 ? stereo16 : stereo8;
+	sample_signed <= played16 ? signed16 : signed8;
+end
 
 // Signed samples
-wire [15:0] sample_dma_l = {            sample_dma[0][15] ^ ~dma_format[0],             sample_dma[0][14:0]};
-wire [15:0] sample_dma_r = {sample_dma[dma_format[1]][15] ^ ~dma_format[0], sample_dma[dma_format[1]][14:0]};
-
-// Attenuation should not be needed
-//wire [15:0] sample_dma_l_attenuated = {sample_dma_l[15], sample_dma_l[15:1]}; // (-6dB)
-//wire [15:0] sample_dma_r_attenuated = {sample_dma_r[15], sample_dma_r[15:1]}; // (-6dB)
+wire [15:0] sample_dma_r = sample_dma[sample_stereo];
 
 always @(posedge clk) begin
 	if(!rst_n) begin
@@ -404,11 +312,106 @@ always @(posedge clk) begin
 		sample_value_r <= 0;
 	end
 	else if(sample_output) begin
-		sample_value_l <= sample_dma_l;
-		sample_value_r <= sample_dma_r;
+		sample_value_l <= {sample_dma[0][15] ^ ~sample_signed, sample_dma[0][14:0]};
+		sample_value_r <= {sample_dma_r[15]  ^ ~sample_signed, sample_dma_r[14:0]};
 	end
 end
 
+endmodule
+
 //------------------------------------------------------------------------------
+
+// Skink Max: one of the DSP's transfers, the 8-bit or the 16-bit: what its
+// commands set, its DMA requests at the sample clock, a block's length and
+// the interrupt at its end. From sound_dsp, which had one for both.
+module sound_dsp_dma
+(
+	input             clk,
+	input             rst_n,
+	input             sw_reset,
+	input             ce_smp,
+
+	input             cmd_new,
+	input       [1:0] cmd,       // its bits 3 (input) and 2 (auto-init)
+	input      [23:0] params,    // the mode, then the length less 1, low byte first
+	input             cmd_pause,
+	input             cmd_go_on,
+	input             cmd_exit,
+	input             cmd_auto,
+
+	output reg        irq,
+	input             irq_ack,
+
+	output reg        dma_req,
+	input             dma_ack,
+
+	output reg        is_input,
+	output reg        stereo,
+	output reg        is_signed,
+	output reg        lr,
+	output            played
+);
+
+// A new command waits for the block in progress to end, or for a pause
+reg        waiting, new_input, new_auto, new_stereo, new_signed;
+reg [15:0] block_size;
+reg        running, autoinit;
+reg [15:0] len_left;
+
+wire xfer     = dma_req && dma_ack;                // a sample, of one side
+wire done     = xfer && (!stereo || lr);           // both sides
+wire ends     = running && xfer && !len_left;
+wire finished = ends && !autoinit;
+wire restart  = ends &&  autoinit;
+wire start    = waiting && (!running || restart);
+
+assign played = done && !is_input;
+
+always @(posedge clk) begin
+	if(!rst_n || sw_reset) begin
+		waiting    <= 1'b0;
+		block_size <= 16'd0;
+	end
+	else if(cmd_new) begin
+		waiting                  <= 1'b1;
+		{new_input, new_auto}    <= cmd;
+		{new_stereo, new_signed} <= params[21:20];
+		block_size               <= {params[7:0], params[15:8]};
+	end
+	else if(start)               waiting <= 1'b0;
+end
+
+always @(posedge clk) begin
+	if(!rst_n || sw_reset)       len_left <= 16'd0;
+	else if(start || restart)    len_left <= block_size;
+	else if(xfer && |len_left)   len_left <= len_left - 1'd1;
+end
+
+always @(posedge clk) begin
+	if(!rst_n || sw_reset)             running <= 1'b0;
+	else if(cmd_pause || finished)     running <= 1'b0;
+	else if(cmd_go_on || start)        running <= 1'b1;
+end
+
+always @(posedge clk) begin
+	if(!rst_n || sw_reset) {autoinit, is_input, stereo, is_signed} <= 4'd0;
+	else if(start)         {autoinit, is_input, stereo, is_signed} <= {new_auto, new_input, new_stereo, new_signed};
+	else if(cmd_exit)      autoinit <= 1'b0;
+	else if(cmd_auto)      autoinit <= 1'b1;
+end
+
+always @(posedge clk) begin
+	if(!rst_n || sw_reset)      dma_req <= 1'b0;
+	else if(done)               dma_req <= 1'b0;
+	else if(running && ce_smp)  dma_req <= 1'b1;
+end
+
+always @(posedge clk) lr <= dma_req & (lr ^ (dma_ack & stereo));
+
+always @(posedge clk) begin
+	if(!rst_n || sw_reset)      irq <= 1'b0;
+	else if(ends)               irq <= 1'b1;
+	else if(irq_ack)            irq <= 1'b0;
+end
 
 endmodule

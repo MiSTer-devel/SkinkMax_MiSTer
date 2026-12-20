@@ -28,7 +28,8 @@
 // Skink Max: from ao486_MiSTer's rtl/soc/sound/sound.v, without the OPL3
 // (the core's own is the card's) and the C/MS. The mixer has the volumes of
 // the sounds that are there: Master, Voice, MIDI (the OPL3), and Line (the
-// GUS) with its switch. They reset to 0 dB. The other registers read 0.
+// GUS) with its switch, and the input mixer's switches for MIDI and Line.
+// The volumes reset to 0 dB. The other registers read 0.
 module sound
 (
 	input             clk,
@@ -61,8 +62,19 @@ module sound
 	//dma
 	output            dma_req8,
 	output            dma_req16,
-	input             dma_ack,
-	input      [15:0] dma_readdata,
+	input             dma_ack8,
+	input             dma_ack16,
+	input       [7:0] dma_readdata8,
+	input      [15:0] dma_readdata16,
+	output      [7:0] dma_writedata8,
+	output     [15:0] dma_writedata16,
+
+	//the input mixer: what goes to its left and its right, each MIDI.L,
+	//MIDI.R, Line.L, Line.R; and its sums, signed
+	output reg  [3:0] rec_sw_l,
+	output reg  [3:0] rec_sw_r,
+	input      [15:0] adc_l,
+	input      [15:0] adc_r,
 
 	//sound output
 	output     [15:0] sample_sb_l,
@@ -105,8 +117,14 @@ sound_dsp sound_dsp_inst
 	//dma
 	.dma_req8          (dma_req8),
 	.dma_req16         (dma_req16),
-	.dma_ack           (dma_ack),
-	.dma_readdata      (dma_readdata),
+	.dma_ack8          (dma_ack8),
+	.dma_ack16         (dma_ack16),
+	.dma_readdata8     (dma_readdata8),
+	.dma_readdata16    (dma_readdata16),
+	.dma_writedata8    (dma_writedata8),
+	.dma_writedata16   (dma_writedata16),
+	.adc_l             (adc_l),
+	.adc_r             (adc_r),
 
 	//sample
 	.sample_value_l    (dsp_value_l),
@@ -142,6 +160,7 @@ always @(posedge clk) begin
 		{vol_midi_l,   vol_midi_r}     <= {5'd31, 5'd31};
 		{vol_line_l,   vol_line_r}     <= {5'd31, 5'd31};
 		{vol_line_en_l, vol_line_en_r} <= 2'b11;
+		{rec_sw_l, rec_sw_r}           <= {4'b0010, 4'b0001}; // Line, each side to its own
 	end
 	else if(write && sb_cs && address == 4'h5) begin
 		case (mixer_reg)
@@ -154,6 +173,8 @@ always @(posedge clk) begin
 			8'h38: vol_line_l    <= writedata[7:3];
 			8'h39: vol_line_r    <= writedata[7:3];
 			8'h3C: {vol_line_en_l, vol_line_en_r} <= writedata[4:3];
+			8'h3D: rec_sw_l      <= writedata[6:3];
+			8'h3E: rec_sw_r      <= writedata[6:3];
 
 			default: ; // no change
 		endcase
@@ -174,6 +195,8 @@ always @(posedge clk) begin
 		8'h38: mixer_val <= {vol_line_l,   3'b000};
 		8'h39: mixer_val <= {vol_line_r,   3'b000};
 		8'h3C: mixer_val <= {3'b000, vol_line_en_l, vol_line_en_r, 3'b000};
+		8'h3D: mixer_val <= {1'b0, rec_sw_l, 3'b000};
+		8'h3E: mixer_val <= {1'b0, rec_sw_r, 3'b000};
 		8'h80: mixer_val <= {4'b1111, irq_10_en, irq_7_en, irq_5_en, 1'b0}; // IRQ 10, 7, 5
 		8'h81: mixer_val <= 8'h22; // DMA 5 (16-bit), DMA 1 (8-bit)
 		8'h82: mixer_val <= {4'b0010, 1'b0, 1'b0, irq16, irq8}; // bits [7:4] = 1h (v4.04), 2h (v4.05), 8h (v4.12)

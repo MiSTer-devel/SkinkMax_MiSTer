@@ -20,9 +20,12 @@
 //
 // The 8237s put out 24-bit addresses; the top byte is 0x9C, so they reach
 // RAM at 0x9C000000-0x9CFFFFFF. Reads go through a buffer of one 64-byte
-// line, fetched through the DMA arbiter (skinkmax_dma).
+// line, fetched through the DMA arbiter (skinkmax_dma). A recording's writes
+// go through one of their own: the line fetched, each sample put in it and
+// the line written back before the 8237 goes on, so what its count says is
+// done is in RAM.
 //
-// There is no sound input: a recording runs, and stores nothing.
+// Recording takes the OPL3 and the GUS from the input mixer (skinkmax_mix).
 // The DSP's samples are taken, and brought to 48 kHz, by
 // skinkmax_sb16_rate.
 
@@ -47,7 +50,9 @@ module skinkmax_sb16 #(parameter integer CLK_HZ = 70_000_000)
 
 	// To RAM, a client of skinkmax_dma
 	output reg        dma_req = 0,
+	output            dma_write,
 	output     [28:0] dma_addr,
+	output     [63:0] dma_wdata,
 	input       [2:0] dma_beat,
 	input             dma_rvalid,
 	input      [63:0] dma_rdata,
@@ -59,6 +64,9 @@ module skinkmax_sb16 #(parameter integer CLK_HZ = 70_000_000)
 	output      [4:0] vol_midi_l,   vol_midi_r,
 	output      [4:0] vol_line_l,   vol_line_r,
 	output            vol_line_en_l, vol_line_en_r,
+	// The input mixer's switches, and its sums
+	output      [3:0] rec_sw_l, rec_sw_r,
+	input      [15:0] rec_l, rec_r,
 	output     [15:0] left,
 	output     [15:0] right
 );
@@ -93,6 +101,8 @@ always @(posedge clk) rerror <= sel && !one_byte;
 wire        dma_req8, dma_req16, dma_ack8, dma_ack16;
 wire  [7:0] dma_rd8;
 wire [15:0] dma_rd16;
+wire  [7:0] dma_wr8;
+wire [15:0] dma_wr16;
 wire  [7:0] sb_readdata;
 wire        irq_5_en, irq_7_en, irq_10_en;
 
@@ -120,8 +130,14 @@ sound sb
 	.vol_line_en_l(vol_line_en_l), .vol_line_en_r(vol_line_en_r),
 	.dma_req8(dma_req8),
 	.dma_req16(dma_req16),
-	.dma_ack(dma_ack8 | dma_ack16),
-	.dma_readdata(dma_req16 ? dma_rd16 : {8'd0, dma_rd8}),
+	.dma_ack8(dma_ack8),
+	.dma_ack16(dma_ack16),
+	.dma_readdata8(dma_rd8),
+	.dma_readdata16(dma_rd16),
+	.dma_writedata8(dma_wr8),
+	.dma_writedata16(dma_wr16),
+	.rec_sw_l(rec_sw_l), .rec_sw_r(rec_sw_r),
+	.adc_l(rec_l), .adc_r(rec_r),
 	.sample_sb_l(dsp_l),
 	.sample_sb_r(dsp_r),
 	.sample_rate(dsp_rate),
@@ -147,6 +163,9 @@ wire        mem_16bit, mem_read;
 reg         mem_rvalid;
 reg  [15:0] mem_rdata;
 wire  [7:0] dma_readdata;
+wire        mem_write;
+wire [15:0] mem_wdata;
+reg         mem_written = 0;
 
 dma dmac
 (
@@ -166,32 +185,72 @@ dma dmac
 	.mem_read(mem_read),
 	.mem_readdatavalid(mem_rvalid),
 	.mem_readdata(mem_rdata),
+	.mem_write(mem_write),
+	.mem_writedata(mem_wdata),
+	.mem_written(mem_written),
 	.dma_0_req(1'b0), .dma_0_ack(), .dma_0_tc(), .dma_0_readdata(),
-	.dma_1_req(dma_req8), .dma_1_ack(dma_ack8), .dma_1_tc(), .dma_1_readdata(dma_rd8),
+	.dma_1_req(dma_req8), .dma_1_ack(dma_ack8), .dma_1_tc(), .dma_1_readdata(dma_rd8), .dma_1_writedata(dma_wr8),
 	.dma_2_req(1'b0), .dma_2_ack(), .dma_2_tc(), .dma_2_readdata(),
 	.dma_3_req(1'b0), .dma_3_ack(), .dma_3_tc(), .dma_3_readdata(),
-	.dma_5_req(dma_req16), .dma_5_ack(dma_ack16), .dma_5_tc(), .dma_5_readdata(dma_rd16),
+	.dma_5_req(dma_req16), .dma_5_ack(dma_ack16), .dma_5_tc(), .dma_5_readdata(dma_rd16), .dma_5_writedata(dma_wr16),
 	.dma_6_req(1'b0), .dma_6_ack(), .dma_6_tc(), .dma_6_readdata(),
 	.dma_7_req(1'b0), .dma_7_ack(), .dma_7_tc(), .dma_7_readdata()
 );
 
-// ---- The line buffer between the 8237s and RAM ----
+// ---- The line buffers between the 8237s and RAM ----
 
+// One thing at a time goes to RAM: the line to play from, the line recorded
+// into, or that one back. What's asked for is always taken to its end,
+// through a reset too, as skinkmax_dma needs
+typedef enum logic [1:0] {PLAY_GET, REC_GET, REC_PUT} op_t;
+op_t op = PLAY_GET;
+
+wire reprogrammed = io_wr && (slave_cs || master_cs || page_cs);
+
+// Playing
 reg  [63:0] line [8];
 reg  [17:0] line_tag;      // mem_address[23:6]
 reg         line_ok = 0;
-reg         fetching = 0;
 reg         waiting = 0;   // a read is owed its data
+
+// Recording
+typedef enum logic [1:0] {REC_IDLE, REC_LOOK, REC_WAIT} rec_t;
+rec_t       rec = REC_IDLE;
+(* ramstyle = "MLAB, no_rw_check" *)
+reg [7:0][7:0] rec_line [8];
+reg  [17:0] rec_tag;
+reg         rec_ok = 0;
+reg         owed = 0;      // the 8237 that asked still waits
+reg         served = 0;    // mem_write is for one already done
+
 reg         stale = 0;     // the line being fetched isn't to be kept
 
-wire hit = line_ok && line_tag == mem_address[23:6];
-// The 8237s raise mem_read for a cycle, then hold the address until
-// mem_rvalid
-assign dma_addr = {5'h1C, line_tag, 6'd0};   // 0x9C000000 up, as the DDR3 port's offset
+wire [17:0] tag     = mem_address[23:6];
+wire        hit     = line_ok && line_tag == tag;
+wire        rec_hit = rec_ok && rec_tag == tag;
+wire        get     = waiting && !hit;
+
+// The top byte of RAM's addresses, 0x9C, as the DDR3 port's offset
+assign dma_addr  = {5'h1C, op == PLAY_GET ? line_tag : rec_tag, 6'd0};
+assign dma_write = op == REC_PUT;
+assign dma_wdata = rec_line[dma_beat];
 
 wire [63:0] word = line[mem_address[5:3]];
 
+// The recorded line's one way in: RAM's words, or a sample's bytes
+wire        rec_put_in = rec == REC_LOOK && owed && rec_hit && !dma_req && !get;
+wire  [7:0] rec_bytes  = !rec_put_in ? {8{dma_rvalid && op == REC_GET}}
+                       : mem_16bit   ? 8'h03 << {mem_address[2:1], 1'b0}
+                       :               8'h01 << mem_address[2:0];
+wire  [2:0] rec_word   = rec_put_in ? mem_address[5:3] : dma_beat;
+wire [63:0] rec_data   = !rec_put_in ? dma_rdata : mem_16bit ? {4{mem_wdata}} : {8{mem_wdata[7:0]}};
+always @(posedge clk)
+	for (int i = 0; i < 8; i++)
+		if (rec_bytes[i]) rec_line[rec_word][i] <= rec_data[8*i +: 8];
+
 always @(posedge clk) begin
+	// The 8237s raise mem_read for a cycle, then hold the address until
+	// mem_rvalid
 	mem_rvalid <= 0;
 	if (mem_read) waiting <= 1;
 	if (waiting && hit) begin
@@ -199,26 +258,65 @@ always @(posedge clk) begin
 		mem_rvalid <= 1;
 		mem_rdata  <= word[8*mem_address[2:0] +: 16];
 	end
-	if (waiting && !hit && !fetching) begin
-		fetching <= 1;
+	if (get && !dma_req) begin
 		dma_req  <= 1;
+		op       <= PLAY_GET;
 		line_ok  <= 0;
-		line_tag <= mem_address[23:6];
+		line_tag <= tag;
 	end
-	if (dma_rvalid) line[dma_beat] <= dma_rdata;
-	if (dma_done && fetching) begin
-		fetching <= 0;
-		dma_req  <= 0;
-		line_ok  <= !stale;
-		stale    <= 0;
+	if (dma_rvalid && op == PLAY_GET) line[dma_beat] <= dma_rdata;
+
+	// They hold mem_write, the address and the sample until mem_written
+	mem_written <= 0;
+	if (!mem_write) begin
+		owed   <= 0;
+		served <= 0;
 	end
-	// A reprogrammed 8237 may point at new data. A line asked for is
-	// always taken to its end, through a reset too, as skinkmax_dma needs
-	if (reset || io_wr && (slave_cs || master_cs || page_cs)) begin
+	case (rec)
+		REC_IDLE:
+			if (mem_write && !served) begin
+				rec  <= REC_LOOK;
+				owed <= 1;
+			end
+		REC_LOOK:
+			if (!owed)
+				rec <= REC_IDLE;
+			else if (!dma_req && !get) begin
+				dma_req <= 1;
+				op      <= rec_hit ? REC_PUT : REC_GET;
+				rec     <= REC_WAIT;
+				if (!rec_hit) begin
+					rec_ok  <= 0;
+					rec_tag <= tag;
+				end
+			end
+		REC_WAIT:
+			if (dma_done) begin
+				rec <= op == REC_PUT ? REC_IDLE : REC_LOOK;
+				if (op == REC_PUT && owed && mem_write) begin
+					mem_written <= 1;
+					served      <= 1;
+				end
+			end
+		default: rec <= REC_IDLE;
+	endcase
+
+	if (dma_done) begin
+		dma_req <= 0;
+		stale   <= 0;
+		if (op == PLAY_GET) line_ok <= !stale;
+		if (op == REC_GET)  rec_ok  <= !stale;
+	end
+	// A reprogrammed 8237 may point at new data
+	if (reset || reprogrammed) begin
 		line_ok <= 0;
-		if (fetching && !dma_done) stale <= 1;
+		rec_ok  <= 0;
+		if (dma_req && !dma_done) stale <= 1;
 	end
-	if (reset) waiting <= 0;
+	if (reset) begin
+		waiting <= 0;
+		owed    <= 0;
+	end
 end
 
 // ---- Reads ----
