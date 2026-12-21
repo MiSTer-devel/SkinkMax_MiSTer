@@ -65,6 +65,11 @@ localparam CONF_STR = {
 	// and mounts it again when the core is loaded
 	"SC0,IMG,Mount SD card image;",
 	"-;",
+	// The port Skink Max's eth0 goes out of: Main reads it, the core
+	// doesn't (support/skinkmax in Main_MiSTer), in the order its other
+	// cores have them
+	"O[23:21],Ethernet,eth0,Off,eth1,MACVLAN,TAP;",
+	"-;",
 	"T[0],Reset;",
 	"R[0],Reset and close OSD;",
 	// The J lines after every item the OSD shows: Main's menu doesn't show

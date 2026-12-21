@@ -309,6 +309,11 @@ wire [28:0] log_addr;
 wire [63:0] log_data;
 wire  [7:0] log_be;
 
+wire        mb_req, mb_write, mb_take, mb_rvalid;
+wire [15:3] mb_addr;
+wire [63:0] mb_wdata, mb_rdata;
+wire  [7:0] mb_be;
+
 wire        video_sel, video_error;
 wire        spi_sel, spi_error, spi_irq;
 wire [10:0] spi_offset;
@@ -347,6 +352,14 @@ skinkmax_io #(.TIMEBASE_HZ(CLK_HZ)) io
 	.log_data(log_data),
 	.log_be(log_be),
 	.log_done(log_done),
+	.mb_req(mb_req),
+	.mb_write(mb_write),
+	.mb_addr(mb_addr),
+	.mb_wdata(mb_wdata),
+	.mb_be(mb_be),
+	.mb_take(mb_take),
+	.mb_rvalid(mb_rvalid),
+	.mb_rdata(mb_rdata),
 	.spi_sel(spi_sel),
 	.spi_offset(spi_offset),
 	.spi_rdata(spi_rdata),
@@ -463,6 +476,14 @@ skinkmax_ddr ddr
 	.lsu_wr_cmd_id(lsu_wr_cmd_id),
 	.lsu_wr_rsp_valid(lsu_wr_rsp_valid),
 	.lsu_wr_rsp_id(lsu_wr_rsp_id),
+	.mb_req(mb_req),
+	.mb_write(mb_write),
+	.mb_addr(mb_addr),
+	.mb_wdata(mb_wdata),
+	.mb_be(mb_be),
+	.mb_take(mb_take),
+	.mb_rvalid(mb_rvalid),
+	.mb_rdata(mb_rdata),
 	.stat_fetch_refill(stat_fetch_refill),
 	.stat_data_refill(stat_data_refill),
 	.stat_writeback(stat_writeback),
@@ -647,9 +668,10 @@ wire [15:0] opl3_l, opl3_r, gus_l, gus_r;
 wire        mix_cut;    // the sum below is held at an end (counted in skinkmax_opl3)
 
 // The version, in [63:56] of +0x08: 0 is a core with the old sound device,
-// whose page this was, and no SB16. The rest reads 0 and ignores writes: that
+// whose page this was, and no SB16; 1 has the SB16; 2 has the mailbox too
+// (skinkmax_io), which answers an error on one before it. The rest reads 0 and ignores writes: that
 // device's driver, in older kernels, still looks for it here
-localparam [7:0] VERSION = 8'd1;
+localparam [7:0] VERSION = 8'd2;
 reg version_was = 0;
 always @(posedge clk) version_was <= dev_offset[11:3] == 9'd1;
 assign version_rdata = version_was ? {VERSION, 56'd0} : 64'd0;

@@ -6,6 +6,8 @@
 //   * MiSTer's DDRAM port: an Avalon-MM slave that's deliberately awkward,
 //     raising waitrequest (DDRAM_BUSY) on a random third of cycles and
 //     answering a read burst 20 cycles late.
+//   * Main_MiSTer's network bridge, in the mailbox (0x1FF00000): it answers
+//     a driver that starts, and sends every frame back.
 //   * MiSTer's loader: the program a byte at a time, honouring ioctl_wait,
 //     with the core held in reset (status bit 0) until it's in, as Main does.
 //   * The SDRAM board: two chips (sdram_chip.sv, from Skink2_MiSTer's sim:
@@ -244,12 +246,18 @@ localparam longint WINDOW_WORDS = (256 << 20) / 8;     // its first 256M of 456:
 localparam longint LOG_HEADER   = 64'h1C7F_0000 / 8;   // the log, a window word index
 localparam int     LOG_WORDS    = 'h10000 / 8;
 localparam int     READ_LATENCY = 20;
+localparam longint MAILBOX      = 64'h1FF0_0000 / 8;   // the network bridge's, outside the window
+localparam int     MB_WORDS     = 'h10000 / 8;
+
+typedef enum {RAM, LOG, MBOX} where_t;
 
 reg [63:0] ddr [0:WINDOW_WORDS-1];
 reg [63:0] logm [0:LOG_WORDS-1];
+reg [63:0] mbox [0:MB_WORDS-1];
 initial begin
 	for (longint i = 0; i < WINDOW_WORDS; i++) ddr[i] = 64'hDEAD_BEEF_DEAD_BEEF;
 	for (int i = 0; i < LOG_WORDS; i++) logm[i] = 0;
+	for (int i = 0; i < MB_WORDS; i++) mbox[i] = 64'hDEAD_BEEF_DEAD_BEEF;
 end
 
 typedef struct { longint addr; int left; longint ready_at; } burst_t;
@@ -261,11 +269,12 @@ int     outside = 0;
 bit     seen_running = 0;
 always @(posedge clk_sys) if (running) seen_running <= 1;
 
-function automatic longint widx(input longint ddram_addr, output bit is_log);
+function automatic longint widx(input longint ddram_addr, output where_t where);
 	longint a;
 	a = ddram_addr - WINDOW_BASE;
-	is_log = 0;
-	if (a >= LOG_HEADER && a < LOG_HEADER + LOG_WORDS) begin is_log = 1; return a - LOG_HEADER; end
+	where = RAM;
+	if (ddram_addr >= MAILBOX && ddram_addr < MAILBOX + MB_WORDS) begin where = MBOX; return ddram_addr - MAILBOX; end
+	if (a >= LOG_HEADER && a < LOG_HEADER + LOG_WORDS) begin where = LOG; return a - LOG_HEADER; end
 	if (a < 0 || a >= WINDOW_WORDS) begin
 		// Before the CPU's first reset lands, its random state can ask for
 		// anything; after that, nothing should be outside
@@ -279,7 +288,7 @@ function automatic longint widx(input longint ddram_addr, output bit is_log);
 endfunction
 
 always @(posedge clk_sys) begin
-	bit l;
+	where_t l;
 	longint i;
 	cycle <= cycle + 1;
 	// What the core asked of the DDR3 at this edge
@@ -293,27 +302,48 @@ always @(posedge clk_sys) begin
 			a = wleft == 0 ? longint'(DDRAM_ADDR) : waddr;
 			if (DDRAM_BE != 0) begin
 				i = widx(a, l);
-				w = l ? logm[i] : ddr[i];
+				w = l == MBOX ? mbox[i] : l == LOG ? logm[i] : ddr[i];
 				for (int k = 0; k < 8; k++) if (DDRAM_BE[k]) w[8*k +: 8] = DDRAM_DIN[8*k +: 8];
-				if (l) logm[i] = w; else ddr[i] = w;
+				if (l == MBOX) mbox[i] = w; else if (l == LOG) logm[i] = w; else ddr[i] = w;
 			end
 			if (wleft == 0) wleft = DDRAM_BURSTCNT;
 			waddr = a + 1;
 			wleft = wleft - 1;
 		end
 	end
+	if (cycle % 1000 == 0) bridge();
 	// Its answers for the next cycle
 	DDRAM_BUSY <= $urandom % 3 == 0;
 	DDRAM_DOUT_READY <= 0;
 	if (reads.size() != 0 && reads[0].ready_at <= cycle) begin
 		i = widx(reads[0].addr, l);
-		DDRAM_DOUT <= l ? logm[i] : ddr[i];
+		DDRAM_DOUT <= l == MBOX ? mbox[i] : l == LOG ? logm[i] : ddr[i];
 		DDRAM_DOUT_READY <= 1;
 		reads[0].addr = reads[0].addr + 1;
 		reads[0].left = reads[0].left - 1;
 		if (reads[0].left == 0) void'(reads.pop_front());
 	end
 end
+
+// ---- The network bridge ----
+// Main_MiSTer's support/skinkmax/skinkmax_enet.cpp, with a wire that sends
+// every frame back: the mailbox's words and slots are described there
+localparam reg [63:0] MB_MAGIC = "SKMETH01";
+task bridge;
+	if (mbox[0] == MB_MAGIC) begin
+		if (mbox[7][31:0] != mbox[1][31:0]) begin
+			mbox[8] = {1'b1, 15'd0, 48'h02_11_22_33_44_55};
+			mbox[7] = {31'd0, 1'b1, mbox[1][31:0]};
+			$display("[BRIDGE] answered generation %08x", mbox[1][31:0]);
+		end
+		while (mbox[3] != mbox[2] && mbox[4] - mbox[5] < 16) begin
+			for (int i = 0; i < 256; i++)
+				mbox['hA00 + 256 * (mbox[4] % 16) + i] = mbox['h200 + 256 * (mbox[3] % 8) + i];
+			mbox[3] = mbox[3] + 1;
+			mbox[4] = mbox[4] + 1;
+		end
+	end
+endtask
 
 // ---- MiSTer's inputs ----
 localparam longint TIMESTAMP = 1_765_000_000;   // 2025-12-06 05:46:40 UTC

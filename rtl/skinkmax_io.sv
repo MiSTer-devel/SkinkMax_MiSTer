@@ -13,6 +13,8 @@
 //   -0x1000_FFFF the keyboard, the mouse and pads, the sound, the random
 //                number generator, the serial port, the DDR3 port's
 //                counters, the OPL3, the GUS (skinkmax_soc)
+//   0x1FF0_0000  the mailbox, 64 KB of DDR3 at the same address there, shared
+//                with the ARM side: Main_MiSTer's network bridge
 //   0x6000_0000  the SDRAM, 128 MB (skinkmax_sdram)
 //
 // The log: each byte written goes into a strip at the top of the DDR3
@@ -24,8 +26,8 @@
 // results before there's a screen.
 //
 // The bus carries one access at a time, answered the cycle after it's taken,
-// but for an SDRAM read, answered when its word comes back, and a device
-// read the device holds with dev_rwait, answered when it lets go. Data sits in its
+// but for an SDRAM or mailbox read, answered when its word comes back, and a
+// device read the device holds with dev_rwait, answered when it lets go. Data sits in its
 // byte lanes of the 64-bit word, as the mask shows.
 //
 // The SDRAM's accesses go through a FIFO into its clock. A write is answered
@@ -33,6 +35,11 @@
 // read goes through the same FIFO, so it sees every write before it. A write
 // to the video registers waits until every SDRAM write before it is in the
 // SDRAM, so a picture drawn and then shown is all there when it's shown.
+
+//
+// A mailbox write is answered as soon as it's in mb_addr and the rest, and the
+// next access to the mailbox waits for it to be taken, so they reach the DDR3
+// in order.
 
 module skinkmax_io
 #(
@@ -69,6 +76,16 @@ module skinkmax_io
 	output reg [63:0] log_data,
 	output reg  [7:0] log_be,
 	input             log_done,
+
+	// The mailbox (skinkmax_ddr)
+	output reg        mb_req = 0,
+	output reg        mb_write,
+	output reg [15:3] mb_addr,
+	output reg [63:0] mb_wdata,
+	output reg  [7:0] mb_be,
+	input             mb_take,
+	input             mb_rvalid,
+	input      [63:0] mb_rdata,
 
 	// The card's SPI controller (skinkmax_spi)
 	output            spi_sel,
@@ -114,6 +131,7 @@ wire is_video = cmd_address[31:12] == 20'h1000_1;
 wire is_spi   = cmd_address[31:11] == 21'h02_0004;    // 0x1000_2000-0x1000_27FF
 wire is_dev   = cmd_address[31:16] == 16'h1000        // 0x1000_3000-0x1000_FFFF
              && cmd_address[15:12] >= 4'd3;
+wire is_mbox  = cmd_address[31:16] == 16'h1FF0;       // 0x1FF0_0000-0x1FF0_FFFF
 wire is_sdram = cmd_address[31:27] == 5'b0110_0;      // 0x6000_0000-0x67FF_FFFF
 
 // The log takes a byte only when its last one is in the DDR3
@@ -127,6 +145,9 @@ reg [15:0] count = 0;
 reg sd_wait = 0;
 reg sd_orphan = 0;
 
+// A mailbox read waiting for its word
+reg mb_wait = 0;
+
 // The answer's timing (below): the access answered now, and a device read
 // whose device is holding its word
 reg        rsp_now = 0;
@@ -138,7 +159,8 @@ assign cmd_ready = !(is_log && cmd_write && lstate != L_IDLE)
                 && !(is_sdram && sd_full)
                 && !(is_video && cmd_write && !sd_done)
                 && !(is_dev && dev_busy)
-                && !sd_wait
+                && !(is_mbox && mb_req)
+                && !sd_wait && !mb_wait
                 && !dev_hold && !dev_late;
 wire take = cmd_valid && cmd_ready;
 
@@ -187,15 +209,32 @@ skinkmax_plic plic
 	.eip({s_external, m_external})
 );
 
-// The answer: a cycle after the access is taken, or the SDRAM's word, or a
-// device's, when it stops holding it (dev_late, then dev_hold till it's ready)
+always @(posedge clk) begin
+	if (take && is_mbox) begin
+		mb_req   <= 1;
+		mb_write <= cmd_write;
+		mb_addr  <= cmd_address[15:3];
+		mb_wdata <= cmd_data;
+		mb_be    <= cmd_mask;
+		mb_wait  <= !cmd_write;
+	end
+	if (mb_take) mb_req <= 0;
+	if (mb_rvalid) mb_wait <= 0;
+	if (reset) begin
+		mb_req  <= 0;
+		mb_wait <= 0;
+	end
+end
+
+// The answer: a cycle after the access is taken, or the SDRAM's or the
+// mailbox's word, or a device's, when it stops holding it (dev_late, then dev_hold till it's ready)
 typedef enum logic [2:0] {FROM_OTHER, FROM_CLINT, FROM_PLIC, FROM_VIDEO, FROM_SPI, FROM_DEV, FROM_SDRAM} from_t;
 from_t from = FROM_OTHER;
 reg [63:0] other_rdata;
 reg        other_error;
 assign rsp_valid = rsp_now ? !dev_late : dev_hold && !dev_rwait;
 always @(posedge clk) begin
-	rsp_now     <= take && !reset && !(is_sdram && !cmd_write);
+	rsp_now     <= take && !reset && !((is_sdram || is_mbox) && !cmd_write);
 	dev_read    <= take && is_dev && !cmd_write;
 	if (dev_late && !reset) dev_hold <= 1;
 	if (dev_hold && (!dev_rwait || reset)) dev_hold <= 0;
@@ -203,7 +242,7 @@ always @(posedge clk) begin
 		from    <= is_clint ? FROM_CLINT : is_plic ? FROM_PLIC : is_video ? FROM_VIDEO
 		         : is_spi ? FROM_SPI : is_dev ? FROM_DEV : FROM_OTHER;
 	other_rdata <= is_tb ? TIMEBASE_HZ : 64'd0;
-	other_error <= !(is_clint || is_log || is_tb || is_rst || is_sdram) || (is_tb && cmd_write);
+	other_error <= !(is_clint || is_log || is_tb || is_rst || is_sdram || is_mbox) || (is_tb && cmd_write);
 	reboot      <= take && !reset && is_rst && cmd_write && cmd_mask[1:0] == 2'b11
 	             && cmd_data[15:0] == 16'h7777;
 
@@ -218,6 +257,12 @@ always @(posedge clk) begin
 			other_rdata <= sd_rsp_data;
 			other_error <= 0;
 		end
+	end
+	if (mb_rvalid && mb_wait && !reset) begin
+		rsp_now     <= 1;
+		from        <= FROM_OTHER;
+		other_rdata <= mb_rdata;
+		other_error <= 0;
 	end
 end
 always @* begin
