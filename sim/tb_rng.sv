@@ -60,13 +60,13 @@ bit     samples [$];     // since the last restart
 integer rct_at = -1, apt_at = -1;   // the sample each test failed on
 integer dut_rct_at = -1, dut_apt_at = -1;   // ... and where the generator's own went up
 bit     rct_a;  integer rct_b;
-bit     apt_a;  integer apt_b, apt_n;
+bit     apt_a;  integer apt_b, apt_count;
 
 task automatic model_restart();
 	samples.delete();
 	rct_at = -1; apt_at = -1;
 	dut_rct_at = -1; dut_apt_at = -1;
-	apt_n = 0;
+	apt_count = 0;
 endtask
 
 always @(posedge clk) begin
@@ -86,13 +86,13 @@ always @(posedge clk) begin
 		// 4.4.2: A = the window's first sample, B = 1; B = B + 1 for each
 		// of the next W-1 equal to A; failure when B >= C. The binary
 		// extension: also when the other value reaches C (W - B >= C).
-		if (apt_n == 0) begin
+		if (apt_count == 0) begin
 			apt_a = noise; apt_b = 1;
 		end else if (noise == apt_a)
 			apt_b = apt_b + 1;
-		apt_n = apt_n + 1;
-		if ((apt_b >= APT_C || apt_n - apt_b >= APT_C) && apt_at < 0) apt_at = n;
-		if (apt_n == W) apt_n = 0;
+		apt_count = apt_count + 1;
+		if ((apt_b >= APT_C || apt_count - apt_b >= APT_C) && apt_at < 0) apt_at = n;
+		if (apt_count == W) apt_count = 0;
 	end
 end
 

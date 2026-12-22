@@ -90,7 +90,7 @@ wire [12:0] SDRAM_A;
 wire [15:0] SDRAM_DQ_O;
 wire [15:0] SDRAM_DQ;
 
-wire        spi_sck, spi_mosi, spi_cs, spi_miso;   // the card engine's
+wire        spi_sck, spi_mosi, spi_cs_n, spi_miso; // the card engine's
 wire        SD_SCK, SD_MOSI, SD_CS, SD_MISO;       // the slot's
 
 wire        HBlank, VBlank, HSync, VSync;
@@ -121,7 +121,7 @@ skinkmax_soc soc
 	.SDRAM_nCS(SDRAM_nCS), .SDRAM_nRAS(SDRAM_nRAS), .SDRAM_nCAS(SDRAM_nCAS), .SDRAM_nWE(SDRAM_nWE),
 	.SDRAM_BA(SDRAM_BA), .SDRAM_A(SDRAM_A), .SDRAM_DQML(SDRAM_DQML), .SDRAM_DQMH(SDRAM_DQMH),
 	.SDRAM_DQ_O(SDRAM_DQ_O), .SDRAM_DQ_OE(SDRAM_DQ_OE), .SDRAM_DQ_I(SDRAM_DQ),
-	.SD_SCK(spi_sck), .SD_MOSI(spi_mosi), .SD_CS(spi_cs), .SD_MISO(spi_miso),
+	.SD_SCK(spi_sck), .SD_MOSI(spi_mosi), .SD_CS(spi_cs_n), .SD_MISO(spi_miso),
 	.timestamp(timestamp),
 	.kbd_clk_in(kbd_clk_in), .kbd_dat_in(kbd_dat_in), .kbd_clk_out(kbd_clk_out), .kbd_dat_out(kbd_dat_out),
 	.uart_rxd(uart_txd), .uart_cts_n(uart_rts_n), .uart_dsr_n(uart_dtr_n),
@@ -226,7 +226,7 @@ always @(posedge clk_sys) if (hps_bus[34]) hps_used <= 1;
 skinkmax_imgcard imgcard
 (
 	.clk(clk_sys), .reset(reset), .remount(img_remount),
-	.spi_sck(spi_sck), .spi_mosi(spi_mosi), .spi_cs(spi_cs), .spi_miso(spi_miso),
+	.spi_sck(spi_sck), .spi_mosi(spi_mosi), .spi_cs_n(spi_cs_n), .spi_miso(spi_miso),
 	.SD_SCK(SD_SCK), .SD_MOSI(SD_MOSI), .SD_CS(SD_CS), .SD_MISO(SD_MISO), .SD_CD(!sd_present),
 	.img_mounted(img_mounted && hps_used), .img_size(img_size),
 	.sd_lba(img_lba[0]), .sd_blk_cnt(img_blk_cnt[0]), .sd_rd(img_rd[0]), .sd_wr(img_wr[0]),
@@ -419,19 +419,19 @@ end
 // down 2, the wheel 1, buttons n % 8 and extra buttons n; a pad change
 // every 30,000: pad i's buttons (n << 4) * (i + 1), its left stick their
 // low half ^ 0x5A5A, its right stick their low half inverted
-int mouse_n = 0, pad_n = 0;
+int mouse_count = 0, pad_count = 0;
 always @(posedge clk_sys) begin
 	if (cycle == 50) timestamp <= {~timestamp[32], 32'(TIMESTAMP)};
 	if (cycle > 0 && cycle % 20_000 == 0) begin
-		mouse_n       <= mouse_n + 1;
-		ps2_mouse     <= {~ps2_mouse[24], 8'hFE, 8'h03, 2'b00, 1'b1, 1'b0, 1'b1, 3'(mouse_n % 8)};
-		ps2_mouse_ext <= {8'(mouse_n), 8'h01};
+		mouse_count   <= mouse_count + 1;
+		ps2_mouse     <= {~ps2_mouse[24], 8'hFE, 8'h03, 2'b00, 1'b1, 1'b0, 1'b1, 3'(mouse_count % 8)};
+		ps2_mouse_ext <= {8'(mouse_count), 8'h01};
 	end
 	if (cycle > 0 && cycle % 30_000 == 0) begin
-		pad_n <= pad_n + 1;
+		pad_count <= pad_count + 1;
 		for (int i = 0; i < 6; i++) begin
 			reg [31:0] j;
-			j = (32'(pad_n) << 4) * 32'(i + 1);
+			j = (32'(pad_count) << 4) * 32'(i + 1);
 			joystick[i] <= j;
 			analog_l[i] <= j[15:0] ^ 16'h5A5A;
 			analog_r[i] <= ~j[15:0];

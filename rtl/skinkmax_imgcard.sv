@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Skink Max: the SD card, either the one in the I/O board's slot or an
 // image file mounted in the OSD (its S0 entry), which is MiSTer's emulated
-// SD card (sys/sd_card.sv) on the same SPI lines. The card engine
+// SD card (rtl/skinkmax_sd_card.sv) on the same SPI lines. The card engine
 // (skinkmax_spi), Linux's driver and the boot loader can't tell them apart.
 //
 // A mounted image wins, as mounting it is the choice made; ejecting it in
@@ -28,7 +28,7 @@ module skinkmax_imgcard
 	// the card engine's lines
 	input             spi_sck,
 	input             spi_mosi,
-	input             spi_cs,          // low: selected
+	input             spi_cs_n,
 	output            spi_miso,
 
 	// the I/O board's slot
@@ -78,7 +78,7 @@ assign remount = remount_cnt != 0;
 // ---- the slot ----
 assign SD_SCK  = spi_sck;
 assign SD_MOSI = spi_mosi;
-assign SD_CS   = spi_cs | use_img;
+assign SD_CS   = spi_cs_n | use_img;
 
 // ---- the image ----
 wire [31:0] g_lba;
@@ -87,7 +87,7 @@ wire  [8:0] g_buff_addr;
 wire  [7:0] g_buff_dout, g_buff_din;
 wire        img_miso;
 
-sd_card card
+skinkmax_sd_card card
 (
 	.clk_sys(clk),
 	.reset(reset),
@@ -105,7 +105,7 @@ sd_card card
 	.clk_spi(clk),
 	// deselected without an image: it answers the start-up commands
 	// whether there's one or not
-	.ss(spi_cs | ~use_img),
+	.ss(spi_cs_n | ~use_img),
 	.sck(spi_sck),
 	.mosi(spi_mosi),
 	.miso(img_miso)

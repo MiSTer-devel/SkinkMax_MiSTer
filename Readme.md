@@ -81,12 +81,11 @@ later.
 | `tools/`              | the bring-up log reader, the RNG's health-test cutoffs              |
 | `releases/`           | built cores                                                         |
 
-`sys/` is the framework as Template_MiSTer has it, with two changes:
-
-- `sys/sd_card.sv`, MiSTer's emulated SD card, fixed so Linux takes it in
-  SPI mode: CRC16 on data blocks, the CSD and CID top byte first, ACMD51,
-  ACMD13, CMD6's status, the OCR's voltage window and more.
-- `sys/pll_q24.qip`, the framework's PLLs for Quartus 24.
+`sys/` is the framework exactly as Template_MiSTer has it. The emulated SD
+card is `rtl/skinkmax_sd_card.sv`, the framework's `sys/sd_card.sv` as its
+own module, fixed so Linux takes it in SPI mode: CRC16 on data blocks, the
+CSD and CID top byte first, ACMD51, ACMD13, CMD6's status, the OCR's voltage
+window and more.
 
 The scaler is built without its adaptive scanline filter
 (`MISTER_DISABLE_ADAPTIVE` in `SkinkMax.qsf`). The core takes 84% of the
@@ -94,7 +93,7 @@ FPGA, and with the filter in, the scaler's HDMI paths missed timing.
 
 ## Building it
 
-Quartus Prime Lite 24.1 (`24.1std`), from the command line:
+Quartus Prime Lite 17.0.2, as Template_MiSTer, from the command line:
 
 ```
 quartus_sh --flow compile SkinkMax

@@ -129,11 +129,11 @@ reg [10:0]   rx_mem [DEPTH];
 reg [7:0]    tx_q;
 reg [10:0]   rx_q;
 reg [AW-1:0] tx_wr, tx_rd, rx_wr, rx_rd;
-reg [AW:0]   tx_n, rx_n;
+reg [AW:0]   tx_count, rx_count;
 
 wire [AW:0] room = fifo_en ? (AW+1)'(DEPTH) : (AW+1)'(1);
-wire tx_full = tx_n >= room;
-wire rx_full = rx_n >= room;
+wire tx_full = tx_count >= room;
+wire rx_full = rx_count >= room;
 
 // The receiver's trigger, DesignWare's FCR[7:6]: 1 character, a quarter,
 // half, 2 less than full
@@ -156,7 +156,7 @@ wire ri  = loopback ? mcr[2] : 1'b0;
 wire dcd = loopback ? mcr[3] : 1'b1;          // no pin: always on
 
 assign uart_txd   = loopback ? 1'b1 : tx_out_line;
-assign uart_rts_n = loopback ? 1'b1 : !(mcr[1] && !(afe && rx_n >= rx_trigger));
+assign uart_rts_n = loopback ? 1'b1 : !(mcr[1] && !(afe && rx_count >= rx_trigger));
 assign uart_dtr_n = loopback ? 1'b1 : !mcr[0];
 wire   rx_line    = loopback ? tx_out_line : rx_sync;
 
@@ -202,9 +202,9 @@ reg          lsr_oe;
 // LSR bit 7, RFE (DesignWare's name; TL16C550C's data sheet, LSR7): set
 // when a character with an error goes into the FIFO; an LSR read ends it
 // if no error's left in the FIFO but the top character's, which that read
-// shows. rx_err_n counts the characters with errors in the FIFO.
+// shows. rx_err_count counts the characters with errors in the FIFO.
 reg          lsr_rfe;
-reg [AW:0]   rx_err_n;
+reg [AW:0]   rx_err_count;
 reg          popped;        // last clock's read took the top character
 reg    [3:0] msr_delta;
 reg          cts_was, dsr_was, ri_was, dcd_was;
@@ -214,10 +214,10 @@ reg          thre_pending;
 // pressing first ----
 
 reg  rx_q_ok;               // rx_q is the character at rx_rd
-wire rx_top_err = rx_n != 0 && rx_q_ok && rx_q[10:8] != 0;
+wire rx_top_err = rx_count != 0 && rx_q_ok && rx_q[10:8] != 0;
 wire int_rls  = ier[2] && (lsr_oe || rx_top_err);
-wire int_rda  = ier[0] && rx_n >= rx_trigger;
-wire int_cti  = ier[0] && fifo_en && rx_n != 0 && rx_idle >= timeout_units;
+wire int_rda  = ier[0] && rx_count >= rx_trigger;
+wire int_cti  = ier[0] && fifo_en && rx_count != 0 && rx_idle >= timeout_units;
 wire int_thre = ier[1] && thre_pending;
 wire int_ms   = ier[3] && msr_delta != 0;
 wire [3:0] iir_id = int_rls ? 4'h6 : int_rda ? 4'h4 : int_cti ? 4'hC
@@ -231,7 +231,7 @@ wire hi = mask[7:4] != 0;   // the one at +4
 wire rd = sel && !write;
 wire wr = sel && write;
 
-wire pop      = rd && lo && offset == 8'h00 && !dlab && rx_n != 0;
+wire pop      = rd && lo && offset == 8'h00 && !dlab && rx_count != 0;
 wire fcr_wr   = wr && lo && offset == 8'h08;
 // FCR: bit 1 empties the receiver's FIFO, 2 the transmitter's; turning
 // the FIFOs on or off empties both
@@ -239,8 +239,8 @@ wire rx_clear = fcr_wr && (wdata[1] || wdata[0] != fcr[0]);
 wire tx_clear = fcr_wr && (wdata[2] || wdata[0] != fcr[0]);
 
 wire [7:0] msr = {dcd, ri, dsr, cts, msr_delta};
-wire       temt = !tx_busy && tx_n == 0;
-wire [7:0] lsr_now = {fifo_en && lsr_rfe, temt, tx_n == 0, 3'b000, lsr_oe, rx_n != 0};
+wire       temt = !tx_busy && tx_count == 0;
+wire [7:0] lsr_now = {fifo_en && lsr_rfe, temt, tx_count == 0, 3'b000, lsr_oe, rx_count != 0};
 
 // A read's answer, the cycle after: RBR and LSR's error bits come from rx_q
 // then, the character at the top as the read found it
@@ -279,8 +279,8 @@ always @(posedge clk) begin
 	// The clock after a read, rx_q is the character it found at the top:
 	// one taken off counts no more; an LSR read ends RFE if the only
 	// error left was there
-	if (popped && rx_q[10:8] != 0) rx_err_n <= rx_err_n - 1'd1;
-	if (rq_lsr_any && rx_err_n == (rq_lsr && rx_q[10:8] != 0 ? 1 : 0)) lsr_rfe <= 0;
+	if (popped && rx_q[10:8] != 0) rx_err_count <= rx_err_count - 1'd1;
+	if (rq_lsr_any && rx_err_count == (rq_lsr && rx_q[10:8] != 0 ? 1 : 0)) lsr_rfe <= 0;
 	popped <= pop;
 
 	rq_rbr <= 0;
@@ -293,7 +293,7 @@ always @(posedge clk) begin
 			8'h00: begin
 				r_lo = dlab ? {24'd0, divisor[7:0]} : 32'd0;
 				r_hi = {24'd0, dlab ? divisor[15:8] : ier};
-				rq_rbr <= lo && !dlab && rx_n != 0;
+				rq_rbr <= lo && !dlab && rx_count != 0;
 			end
 			8'h08: begin
 				r_lo = {24'd0, fifo_en ? 2'b11 : 2'b00, 2'b00, iir_id};
@@ -302,18 +302,18 @@ always @(posedge clk) begin
 			8'h10: begin
 				r_lo = {24'd0, mcr};
 				r_hi = {24'd0, lsr_now};
-				rq_lsr <= rx_n != 0;
+				rq_lsr <= rx_count != 0;
 				rq_lsr_any <= hi;
 			end
 			8'h18: begin
 				r_lo = {24'd0, msr};
 				r_hi = {24'd0, scr};
 			end
-			8'h78: r_hi = {27'd0, rx_full, rx_n != 0, tx_n == 0, !tx_full,
-			               tx_busy || rx_busy || tx_n != 0};
+			8'h78: r_hi = {27'd0, rx_full, rx_count != 0, tx_count == 0, !tx_full,
+			               tx_busy || rx_busy || tx_count != 0};
 			8'h80: begin
-				r_lo = 32'(tx_n);
-				r_hi = 32'(rx_n);
+				r_lo = 32'(tx_count);
+				r_hi = 32'(rx_count);
 			end
 			8'hF0: r_hi = CPR;
 			default: ;
@@ -346,7 +346,7 @@ always @(posedge clk) begin
 					if (dlab) divisor[15:8] <= wdata[39:32];
 					else begin
 						// ETBEI set with the FIFO empty: the interrupt at once
-						if (wdata[33] && !ier[1] && tx_n == 0) thre_pending <= 1;
+						if (wdata[33] && !ier[1] && tx_count == 0) thre_pending <= 1;
 						ier <= {4'd0, wdata[35:32]};
 					end
 				end
@@ -365,7 +365,7 @@ always @(posedge clk) begin
 	// A character starts when the line's idle, or on the last stop bit's
 	// end with the fraction of a clock carried, so a stream runs at the
 	// rate exactly. Not while auto flow control has CTS off.
-	tx_ready = tx_q_ok && tx_n != 0 && !(afe && !cts) && !tx_clear;
+	tx_ready = tx_q_ok && tx_count != 0 && !(afe && !cts) && !tx_clear;
 	tx_next  = tx_acc + BW'(CLK_STEP);
 	tx_thr   = tx_left == 1 && tx_half ? tx_bit >> 1 : tx_bit;
 	tx_start = 0;
@@ -449,7 +449,7 @@ always @(posedge clk) begin
 			rx_wr <= rx_wr + 1'd1;
 			rx_idle <= 0;
 			if (rx_word[10:8] != 0) begin
-				rx_err_n <= rx_err_n + 1'd1 - (popped && rx_q[10:8] != 0 ? 1'd1 : 1'd0);
+				rx_err_count <= rx_err_count + 1'd1 - (popped && rx_q[10:8] != 0 ? 1'd1 : 1'd0);
 				lsr_rfe  <= 1;
 			end
 		end else begin
@@ -457,33 +457,33 @@ always @(posedge clk) begin
 			lsr_oe <= 1;
 		end
 	end
-	if (!rx_push && !pop && rx_n != 0 && rx_idle != {TW{1'b1}})
+	if (!rx_push && !pop && rx_count != 0 && rx_idle != {TW{1'b1}})
 		rx_idle <= rx_idle + TW'(CLK_STEP);
-	if (rx_n == 0 && !rx_push) rx_idle <= 0;
+	if (rx_count == 0 && !rx_push) rx_idle <= 0;
 
 	// ---- The counts, and the FIFOs emptied ----
-	tx_n <= tx_n + tx_in - tx_take;
-	rx_n <= rx_n + rx_push - pop;
+	tx_count <= tx_count + tx_in - tx_take;
+	rx_count <= rx_count + rx_push - pop;
 	if (tx_clear) begin
 		tx_wr <= 0;
 		tx_rd <= 0;
-		tx_n  <= 0;
+		tx_count <= 0;
 	end
 	if (rx_clear) begin
 		rx_wr <= 0;
 		rx_rd <= 0;
-		rx_n  <= 0;
-		rx_err_n <= 0;
+		rx_count <= 0;
+		rx_err_count <= 0;
 		lsr_rfe  <= 0;
 	end
-	tx_q_ok <= tx_n != 0 && !tx_take && !tx_clear;
-	rx_q_ok <= rx_n != 0 && !pop && !rx_clear;
+	tx_q_ok <= tx_count != 0 && !tx_take && !tx_clear;
+	rx_q_ok <= rx_count != 0 && !pop && !rx_clear;
 
 	// The transmitter's interrupt, as Skink 2's: pending as the FIFO's last
 	// character goes to be sent (or ETBEI's set with it empty, above);
 	// ended by THR written or IIR read saying so
 	if (tx_in) thre_pending <= 0;
-	else if (tx_take && tx_n == 1) thre_pending <= 1;
+	else if (tx_take && tx_count == 1) thre_pending <= 1;
 
 	// ---- The modem's status changes ----
 	cts_was <= cts;
@@ -504,10 +504,10 @@ always @(posedge clk) begin
 		divisor <= 1;
 		tx_wr <= 0;
 		tx_rd <= 0;
-		tx_n  <= 0;
+		tx_count <= 0;
 		rx_wr <= 0;
 		rx_rd <= 0;
-		rx_n  <= 0;
+		rx_count <= 0;
 		tx_busy <= 0;
 		tx_line <= 1;
 		tx_q_ok <= 0;
@@ -516,7 +516,7 @@ always @(posedge clk) begin
 		rx_idle <= 0;
 		lsr_oe  <= 0;
 		lsr_rfe <= 0;
-		rx_err_n <= 0;
+		rx_err_count <= 0;
 		popped  <= 0;
 		msr_delta <= 0;
 		thre_pending <= 0;

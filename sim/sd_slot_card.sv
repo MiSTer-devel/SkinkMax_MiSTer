@@ -80,7 +80,7 @@ int           out_bits = 0;
 typedef enum {IDLE, CMD, WR_TOKEN, WR_DATA} state_t;
 state_t       state = IDLE;
 byte unsigned cmd [6];
-int           cmd_n = 0;
+int           cmd_count = 0;
 bit           idle = 1, app = 0, reading = 0;
 longint       rd_block, wr_block;
 int           wr_n;
@@ -191,12 +191,12 @@ task automatic got_byte(input byte unsigned b);
 		IDLE:
 			if (b[7:6] == 2'b01) begin
 				cmd[0] = b;
-				cmd_n = 1;
+				cmd_count = 1;
 				state = CMD;
 			end
 		CMD: begin
-			cmd[cmd_n++] = b;
-			if (cmd_n == 6) begin
+			cmd[cmd_count++] = b;
+			if (cmd_count == 6) begin
 				if (state == CMD) state = IDLE;
 				command();
 			end

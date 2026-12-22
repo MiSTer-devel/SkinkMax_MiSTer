@@ -86,8 +86,8 @@ always @(posedge clk)
 // ---- The FIFO ----
 reg [7:0] fifo [16];
 reg [3:0] f_rd, f_wr;
-reg [4:0] f_n;
-wire      f_full = f_n == 16;
+reg [4:0] f_count;
+wire      f_full = f_count == 16;
 
 // ---- Registers ----
 reg       re;
@@ -95,7 +95,7 @@ reg       ce;
 reg       tx_pending;
 reg [7:0] tx_byte;
 
-assign irq = re && f_n != 0;
+assign irq = re && f_count != 0;
 
 // ---- Receiving and sending ----
 typedef enum logic [2:0] {S_IDLE, S_RX, S_INHIBIT, S_START, S_TX, S_ACK, S_DONE} state_t;
@@ -107,7 +107,7 @@ reg [21:0] timer;
 
 wire       push      = state == S_RX && fall && bits == 10;
 wire       frame_ok  = !shift[0] && line_dat && (^shift[9:1]);   // start 0, stop 1, odd parity
-wire       pop       = sel && !write && offset == 0 && mask[3:0] != 0 && f_n != 0;
+wire       pop       = sel && !write && offset == 0 && mask[3:0] != 0 && f_count != 0;
 
 always @(posedge clk) begin
 	rerror <= 0;
@@ -187,12 +187,12 @@ always @(posedge clk) begin
 		f_wr <= f_wr + 1'd1;
 	end
 	if (pop) f_rd <= f_rd + 1'd1;
-	f_n <= f_n + (push && frame_ok && !f_full) - pop;
+	f_count <= f_count + (push && frame_ok && !f_full) - pop;
 
 	// The registers
 	if (sel && !write)
-		rdata <= {16'd0, 5'd0, ce, 1'b0, f_n != 0, 7'd0, re,
-		          11'd0, f_n, f_n != 0, 7'd0, fifo[f_rd]};
+		rdata <= {16'd0, 5'd0, ce, 1'b0, f_count != 0, 7'd0, re,
+		          11'd0, f_count, f_count != 0, 7'd0, fifo[f_rd]};
 	if (sel && write && offset == 0) begin
 		if (mask[0]) begin
 			tx_byte    <= wdata[7:0];
@@ -213,7 +213,7 @@ always @(posedge clk) begin
 		tx_pending <= 0;
 		f_rd       <= 0;
 		f_wr       <= 0;
-		f_n        <= 0;
+		f_count    <= 0;
 	end
 end
 
