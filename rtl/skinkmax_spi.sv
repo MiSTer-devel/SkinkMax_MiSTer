@@ -171,10 +171,10 @@ reg  [1:0] ie;
 // ---- FIFOs ----
 reg [7:0] txq [8], rxq [8];
 reg [2:0] tx_rd, tx_wr, rx_rd, rx_wr;
-reg [3:0] tx_n, rx_n;
-wire      tx_full  = tx_n == 8;
-wire      rx_empty = rx_n == 0;
-wire [1:0] ip = {rx_n > {1'b0, rxmark}, tx_n < {1'b0, txmark}};
+reg [3:0] tx_count, rx_count;
+wire      tx_full  = tx_count == 8;
+wire      rx_empty = rx_count == 0;
+wire [1:0] ip = {rx_count > {1'b0, rxmark}, tx_count < {1'b0, txmark}};
 
 // Which halves of the word the access means
 wire lo = mask[0];
@@ -189,7 +189,7 @@ reg  [7:0] eng_tx;         // the byte to send
 reg        eng_ack;        // a byte went, and eng_rx came in
 reg  [7:0] eng_rx;
 // What the engine asks of eng_rx, worked out as it's loaded: compared
-// where they're used, they were the slowest path to wait_n
+// where they're used, they were the slowest path to wait_count
 reg        eng_rx_00, eng_rx_ff, eng_rx_fe;
 
 // ---- The shifter ----
@@ -229,7 +229,7 @@ wire [12:0] half_of_div = (div < 12'd2) ? 13'd3 : {1'b0, div} + 13'd1;
 
 // Frames: clk's side hands one over (the engine's byte first, else the
 // transmit FIFO's), and sees it done
-wire fr_take = !busy && (eng_req || tx_n != 0);
+wire fr_take = !busy && (eng_req || tx_count != 0);
 wire fr_done = busy && done_t != done_seen;
 
 // MSB- or LSB-first: the bit that goes out next (from sh before it shifts),
@@ -274,8 +274,8 @@ reg        e_buf, c_buf;   // each side's buffer
 reg  [1:0] full;           // a buffer holds a block (read: for the CPU;
                            // write: for the engine)
 reg  [9:0] k;              // bytes so far: of the command, the block, ...
-reg [31:0] wait_n;         // bytes waited
-reg        wait_end;       // wait_n == etimeout, a clock late: wait_n
+reg [31:0] wait_count;     // bytes waited
+reg        wait_end;       // wait_count == etimeout, a clock late: wait_count
                            // changes with a byte sent, and the next byte
                            // takes far longer than a clock to come back
 reg  [6:0] crc7;
@@ -303,7 +303,7 @@ mstate_t   ms = M_IDLE;
 wire       m_busy = ms != M_IDLE;
 wire       m_hand;         // DMA hands a buffer over, as ebufdone would
 wire       e_dma  = ecmd[14];
-reg  [5:0] sg_n = 0;       // segments in DMA's list
+reg  [5:0] sg_count = 0;   // segments in DMA's list
 
 wire reading   = e_op == OP_READ;
 wire writing   = e_op == OP_WRITE;
@@ -440,8 +440,8 @@ always @(posedge clk) begin
 		txmark <= 0;
 		rxmark <= 0;
 		ie     <= 0;
-		tx_rd <= 0; tx_wr <= 0; tx_n <= 0;
-		rx_rd <= 0; rx_wr <= 0; rx_n <= 0;
+		tx_rd <= 0; tx_wr <= 0; tx_count <= 0;
+		rx_rd <= 0; rx_wr <= 0; rx_count <= 0;
 		go        <= 0;
 		busy      <= 0;
 		done_seen <= 0;
@@ -516,7 +516,7 @@ always @(posedge clk) begin
 				eng_rx_ff <= rx_byte == 8'hFF;
 				eng_rx_fe <= rx_byte == 8'hFE;
 				eng_ack   <= 1;
-			end else if (!f_dir && rx_n != 8) begin
+			end else if (!f_dir && rx_count != 8) begin
 				// A full receive FIFO keeps what it has; the byte is lost
 				rxq[rx_wr] <= rx_byte;
 				rx_wr <= rx_wr + 1'd1;
@@ -524,12 +524,12 @@ always @(posedge clk) begin
 		end
 
 		// The counts, from both ends at once
-		tx_n <= tx_n + (push ? 1'd1 : 1'd0) - ((fr_take && !eng_req) ? 1'd1 : 1'd0);
-		rx_n <= rx_n + ((fr_done && !f_eng && !f_dir && rx_n != 8) ? 1'd1 : 1'd0)
+		tx_count <= tx_count + (push ? 1'd1 : 1'd0) - ((fr_take && !eng_req) ? 1'd1 : 1'd0);
+		rx_count <= rx_count + ((fr_done && !f_eng && !f_dir && rx_count != 8) ? 1'd1 : 1'd0)
 		      - (pop ? 1'd1 : 1'd0);
 
 		// ---- The engine ----
-		wait_end <= wait_n == etimeout;
+		wait_end <= wait_count == etimeout;
 
 		// The CPU hands a buffer over, or DMA does
 		if (((sel && write && offset == 11'hA0 && lo) || m_hand) && (reading || writing)) begin
@@ -565,7 +565,7 @@ always @(posedge clk) begin
 						send(8'hFF);
 					end else if (e_r1b) begin
 						es     <= E_BUSY;
-						wait_n <= 0;
+						wait_count <= 0;
 						send(8'hFF);
 					end else
 						finish(ERR_NONE);
@@ -582,7 +582,7 @@ always @(posedge clk) begin
 				if (e_more == 2'd1 || k == 3) begin
 					if (e_r1b) begin
 						es     <= E_BUSY;
-						wait_n <= 0;
+						wait_count <= 0;
 						send(8'hFF);
 					end else
 						finish(ERR_NONE);
@@ -600,7 +600,7 @@ always @(posedge clk) begin
 				end else if (wait_end)
 					finish(ERR_BUSY);
 				else begin
-					wait_n <= wait_n + 1'd1;
+					wait_count <= wait_count + 1'd1;
 					send(8'hFF);
 				end
 			end
@@ -608,7 +608,7 @@ always @(posedge clk) begin
 			// Reading: a free buffer, then the token
 			E_RD_WAIT: if (!full[e_buf]) begin
 				es         <= E_RD_TOKEN;
-				wait_n     <= 0;
+				wait_count <= 0;
 				first_poll <= 1;
 				send(8'hFF);
 			end
@@ -626,7 +626,7 @@ always @(posedge clk) begin
 				end else if (wait_end)
 					finish(ERR_NO_TOKEN);
 				else begin
-					wait_n <= wait_n + 1'd1;
+					wait_count <= wait_count + 1'd1;
 					send(8'hFF);
 				end
 			end
@@ -703,7 +703,7 @@ always @(posedge clk) begin
 						if (!eng_rx[0]) begin
 							// Busy (its most recent bit is 0)
 							es     <= E_BUSY;
-							wait_n <= 0;
+							wait_count <= 0;
 							send(8'hFF);
 						end else
 							after_block(last_block);
@@ -720,7 +720,7 @@ always @(posedge clk) begin
 			end
 			E_WR_NBR: if (act) begin
 				es     <= E_BUSY;
-				wait_n <= 0;
+				wait_count <= 0;
 				send(8'hFF);
 			end
 			default: es <= E_IDLE;
@@ -786,7 +786,7 @@ always @(posedge clk) begin
 		11'hA0: reg_q <= 64'd0;
 		11'hA8: reg_q <= {62'd0, eie};
 		11'hB0: reg_q <= {32'd0, c_count, e_count};
-		11'hB8: reg_q <= {58'd0, sg_n};
+		11'hB8: reg_q <= {58'd0, sg_count};
 		11'hC0: reg_q <= 64'd0;
 		default: if (!is_buf) rerror <= sel;
 	endcase
@@ -930,7 +930,7 @@ always @(posedge clk) begin
 				dma_req   <= 1;
 				dma_write <= reading;
 				ms        <= M_XFER;
-			end else if (sg_n != 0) begin
+			end else if (sg_count != 0) begin
 				cur_addr <= sg_addr[sg_rd];
 				cur_left <= sg_len[sg_rd];
 				sg_rd    <= sg_rd + 1'd1;
@@ -952,13 +952,13 @@ always @(posedge clk) begin
 		default: ms <= M_IDLE;
 	endcase
 
-	sg_n <= sg_n + (sg_push ? 1'd1 : 1'd0)
-	      - ((ms == M_SEG && m_ok && cur_left == 0 && sg_n != 0) ? 1'd1 : 1'd0);
+	sg_count <= sg_count + (sg_push ? 1'd1 : 1'd0)
+	      - ((ms == M_SEG && m_ok && cur_left == 0 && sg_count != 0) ? 1'd1 : 1'd0);
 
 	if (sg_clear) begin
 		sg_rd    <= 0;
 		sg_wr    <= 0;
-		sg_n     <= 0;
+		sg_count <= 0;
 		cur_left <= 0;
 	end
 	if (reset) begin
@@ -966,7 +966,7 @@ always @(posedge clk) begin
 		else ms <= M_IDLE;
 		sg_rd    <= 0;
 		sg_wr    <= 0;
-		sg_n     <= 0;
+		sg_count <= 0;
 		cur_left <= 0;
 	end
 end

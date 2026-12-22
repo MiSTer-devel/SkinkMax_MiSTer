@@ -9,7 +9,7 @@ set -e
 cd "$(dirname "$0")/.."
 V=${VERILATOR:-$HOME/oss-cad-suite/bin/verilator}
 OBJ=sim/obj_dir-sdwc
-SRC="rtl/sd_wcache.sv sys/sd_card.sv sys/hps_io.sv sim/altsyncram.v sim/tb_sdwc.sv"
+SRC="rtl/sd_wcache.sv rtl/skinkmax_sd_card.sv sys/hps_io.sv sim/altsyncram.v sim/tb_sdwc.sv"
 if [ ! -x $OBJ/Vtb_sdwc ] || [ -n "$(find $SRC -newer $OBJ/Vtb_sdwc)" ]; then
 	mkdir -p $OBJ
 	# shellcheck disable=SC2086

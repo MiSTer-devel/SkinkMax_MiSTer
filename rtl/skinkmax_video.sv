@@ -85,14 +85,12 @@ module skinkmax_video
 
 localparam [1:0] F_C8 = 2'd0, F_RGB565 = 2'd1, F_XRGB8888 = 2'd2;
 
-// ===================================================================
 // clk_sys: the registers
-// ===================================================================
 
-reg  [5:0] mode_n = 0,  mode_l = 0;
-reg [31:0] base_n = 0,  base_l = 0;
-reg [15:0] pitch_n = 0, pitch_l = 0;
-reg  [8:0] lines_n = 0, lines_l = 0;
+reg  [5:0] mode_next = 0,  mode_l = 0;
+reg [31:0] base_next = 0,  base_l = 0;
+reg [15:0] pitch_next = 0, pitch_l = 0;
+reg  [8:0] lines_next = 0, lines_l = 0;
 reg        pending = 0, vbl_flag = 0, irq_en = 0;
 reg [31:0] frames = 0;
 
@@ -112,24 +110,24 @@ wire pal_we = reg_sel && reg_write && is_pal;
 always @(posedge clk_sys) begin
 	vbl_t_d <= vbl_t_s;
 	if (reset) begin
-		mode_n <= 0; base_n <= 32'h6000_0000; pitch_n <= 0; lines_n <= 0;
+		mode_next <= 0; base_next <= 32'h6000_0000; pitch_next <= 0; lines_next <= 0;
 		mode_l <= 0; base_l <= 32'h6000_0000; pitch_l <= 0; lines_l <= 0;
 		pending <= 0; vbl_flag <= 0; irq_en <= 0;
 	end else begin
 		if (vbl_start) begin
-			mode_l   <= mode_n;
-			base_l   <= base_n;
-			pitch_l  <= pitch_n;
-			lines_l  <= lines_n;
+			mode_l   <= mode_next;
+			base_l   <= base_next;
+			pitch_l  <= pitch_next;
+			lines_l  <= lines_next;
 			pending  <= 0;
 			vbl_flag <= 1;
 		end
 		if (reg_sel && reg_write)
 			case (reg_offset)
-				12'h000: begin mode_n  <= 6'(merge(64'(mode_n), reg_wdata, reg_mask));   pending <= 1; end
-				12'h008: begin base_n  <= 32'(merge(64'(base_n), reg_wdata, reg_mask));  pending <= 1; end
-				12'h010: begin pitch_n <= 16'(merge(64'(pitch_n), reg_wdata, reg_mask)); pending <= 1; end
-				12'h018: begin lines_n <= 9'(merge(64'(lines_n), reg_wdata, reg_mask));  pending <= 1; end
+				12'h000: begin mode_next  <= 6'(merge(64'(mode_next), reg_wdata, reg_mask));   pending <= 1; end
+				12'h008: begin base_next  <= 32'(merge(64'(base_next), reg_wdata, reg_mask));  pending <= 1; end
+				12'h010: begin pitch_next <= 16'(merge(64'(pitch_next), reg_wdata, reg_mask)); pending <= 1; end
+				12'h018: begin lines_next <= 9'(merge(64'(lines_next), reg_wdata, reg_mask));  pending <= 1; end
 				12'h020: if (reg_mask[0] && reg_wdata[0] && !vbl_start) vbl_flag <= 0;
 				12'h028: if (reg_mask[0]) irq_en <= reg_wdata[0];
 				default: ;
@@ -141,10 +139,10 @@ always @(posedge clk_sys) begin
 	reg_rdata <= 0;
 	if (reg_sel)
 		case (reg_offset)
-			12'h000: reg_rdata <= 64'(mode_n);
-			12'h008: reg_rdata <= 64'(base_n);
-			12'h010: reg_rdata <= 64'(pitch_n);
-			12'h018: reg_rdata <= 64'(lines_n);
+			12'h000: reg_rdata <= 64'(mode_next);
+			12'h008: reg_rdata <= 64'(base_next);
+			12'h010: reg_rdata <= 64'(pitch_next);
+			12'h018: reg_rdata <= 64'(lines_next);
 			12'h020: reg_rdata <= {frames, 29'd0, pending, in_vbl_s, vbl_flag};
 			12'h028: reg_rdata <= 64'(irq_en);
 			default: reg_error <= !is_pal;
@@ -159,9 +157,7 @@ always @(posedge clk_sys) begin
 	if (pal_we && reg_mask[7:4] != 0) pal_odd[reg_offset[9:3]]  <= reg_wdata[55:32];
 end
 
-// ===================================================================
 // clk_vid: the beam
-// ===================================================================
 
 reg  [9:0] h = 0, v = 0;
 reg        vbl_t = 0;
@@ -296,9 +292,7 @@ always @(posedge clk_vid) begin
 		{r, g, b} <= p2_rgb;
 end
 
-// ===================================================================
 // clk_mem: fetching each line
-// ===================================================================
 
 wire req_t_m;
 reg  req_t_d = 0;
@@ -342,9 +336,7 @@ always @(posedge clk_mem) begin
 	end
 end
 
-// ===================================================================
 // Into clk_sys
-// ===================================================================
 
 skinkmax_sync sync_vbl_t (.clk(clk_sys), .d(vbl_t), .q(vbl_t_s));
 skinkmax_sync sync_in_vbl (.clk(clk_sys), .d(vblank), .q(in_vbl_s));

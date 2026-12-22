@@ -182,9 +182,9 @@ wire do_cpu = idle && !do_ref && !do_gus && !do_fb && cpu_valid;
 
 wire [25:0] new_addr = do_gus ? gus_addr : do_fb ? fb_addr : {cpu_addr, 2'b00};
 initial if (T_RCD < 2 || T_RCD > 4) $error("skinkmax_sdram: tRCD of %0d edges", T_RCD);
-wire  [6:0] new_n    = do_gus ? (gus_write ? 7'd1 : 7'd8) : do_fb ? fb_len : 7'd4;
-wire  [6:0] fb_end_n = 7'(END_READ_ADD) + fb_len;
-wire  [6:0] fb_end   = fb_end_n > 7'(END_READ_MIN) ? fb_end_n : 7'(END_READ_MIN);
+wire  [6:0] new_len    = do_gus ? (gus_write ? 7'd1 : 7'd8) : do_fb ? fb_len : 7'd4;
+wire  [6:0] fb_end_raw = 7'(END_READ_ADD) + fb_len;
+wire  [6:0] fb_end     = fb_end_raw > 7'(END_READ_MIN) ? fb_end_raw : 7'(END_READ_MIN);
 
 // A READ or WRITE this edge, and the run's last
 wire        in_rw = (op == OP_FB || op == OP_CPU || op == OP_GUS) && rw_wait == 0 && rw_left != 0;
@@ -255,7 +255,7 @@ always @(posedge clk) begin
 		remain   <= (do_gus ? (gus_write ? 7'(END_GUS_WRITE) : 7'(END_GUS_READ))
 		           : do_fb ? fb_end : cpu_write ? 7'(END_CPU_WRITE) : 7'(END_CPU_READ)) - 7'd2;
 		rw_wait  <= 2'(T_RCD - 1);
-		rw_left  <= new_n;
+		rw_left  <= new_len;
 		wr       <= do_gus ? gus_write : do_cpu && cpu_write;
 		col      <= new_addr[9:0];
 		wdata    <= do_gus ? {48'd0, gus_wdata} : cpu_wdata;

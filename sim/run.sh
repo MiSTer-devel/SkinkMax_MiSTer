@@ -35,7 +35,7 @@ SRC="rtl/vexii/VexiiRiscv.v rtl/skinkmax_cdc.sv rtl/skinkmax_clint.sv rtl/skinkm
 	rtl/skinkmax_ddr.sv rtl/skinkmax_dma.sv rtl/skinkmax_sdram.sv rtl/skinkmax_video.sv rtl/skinkmax_rtc.sv rtl/skinkmax_ps2.sv
 	rtl/skinkmax_input.sv rtl/skinkmax_rng.sv rtl/skinkmax_uart.sv rtl/skinkmax_memstat.sv
 	rtl/skinkmax_opl3.sv rtl/skinkmax_soc.sv sys/hps_io.sv
-	rtl/skinkmax_imgcard.sv rtl/sd_wcache.sv sys/sd_card.sv sim/altsyncram.v sim/main_sd.sv
+	rtl/skinkmax_imgcard.sv rtl/sd_wcache.sv rtl/skinkmax_sd_card.sv sim/altsyncram.v sim/main_sd.sv
 	rtl/opl3/opl3_pkg.sv rtl/opl3/afifo.v rtl/opl3/synchronizer.sv rtl/opl3/edge_detector.sv
 	rtl/opl3/pipeline_sr.sv rtl/opl3/mem_simple_dual_port.sv
 	rtl/opl3/mem_simple_dual_port_async_read.sv rtl/opl3/mem_multi_bank.sv

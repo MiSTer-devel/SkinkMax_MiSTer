@@ -213,7 +213,7 @@ wire reset = RESET | status[0] | buttons[1] | remount;
 //////////////////////////////////////////////////////////////////
 
 wire running;
-wire spi_sck, spi_mosi, spi_cs, spi_miso;
+wire spi_sck, spi_mosi, spi_cs_n, spi_miso;
 wire HBlank, VBlank, HSync, VSync;
 wire [15:0] sdram_dq_o;
 wire        sdram_dq_oe;
@@ -260,7 +260,7 @@ skinkmax_soc #(.CLK_HZ(CLK_HZ)) soc
 	// The SD card: the slot's, or the image's (below)
 	.SD_SCK(spi_sck),
 	.SD_MOSI(spi_mosi),
-	.SD_CS(spi_cs),
+	.SD_CS(spi_cs_n),
 	.SD_MISO(spi_miso),
 
 	.timestamp(timestamp),
@@ -302,7 +302,7 @@ skinkmax_imgcard imgcard
 
 	.spi_sck(spi_sck),
 	.spi_mosi(spi_mosi),
-	.spi_cs(spi_cs),
+	.spi_cs_n(spi_cs_n),
 	.spi_miso(spi_miso),
 
 	.SD_SCK(SD_SCK),
@@ -371,7 +371,7 @@ assign LED_USER = running;
 // template has it.
 reg [21:0] disk_led_hold = 0;
 always @(posedge clk_sys) begin
-	if (!spi_cs) disk_led_hold <= '1;
+	if (!spi_cs_n) disk_led_hold <= '1;
 	else if (disk_led_hold != 0) disk_led_hold <= disk_led_hold - 1'd1;
 end
 assign LED_DISK = {1'b0, disk_led_hold != 0};
