@@ -30,7 +30,7 @@ an SD card for the I/O board's slot. Then load the core. It needs the 128 MB SDR
 | Sound   | a Sound Blaster 16 with its OPL3 (YMF262), and a Gravis Ultrasound (GF1) on its line input             |
 | Storage | the I/O board's SD card slot, or a card image from the OSD                                             |
 | Input   | the MiSTer's keyboard, mouse and six pads                                                              |
-| Network | a serial port to the MiSTer's ARM side, for PPP                                                        |
+| Network | a serial port to the MiSTer's ARM side for PPP; Ethernet and a shared folder through Main              |
 
 Each device either has the registers of one Linux already drives (Intel's
 PS/2 core, DesignWare's UART, Goldfish's RTC, the standard CLINT and PLIC)
@@ -62,6 +62,23 @@ With an older kernel only the OPL3 and the Ultrasound are heard. Newer
 kernels still drive the sound device of the cores before 20261219.
 Recording needs a core from 20261220 on and the kernel at 6.18.68-r3 or
 later.
+
+### Network
+
+- **PPP:** the serial port, through the MiSTer's UART PPP mode. It works on
+  every MiSTer, wired or Wi-Fi.
+- **Ethernet:** a network card whose frames pass through a window of DDR3
+  that the MiSTer's main program bridges to its Ethernet port. The menu's
+  Ethernet item picks the port: eth0, Off, eth1, MACVLAN or TAP.
+- **Shared folder:** the MiSTer's shared folder (`games/SkinkMax/shared`,
+  or `shared_folder` in `MiSTer.ini`), served over 9P through the same
+  window.
+
+Ethernet and the shared folder need a core from 20261222 on and
+Main_MiSTer from 2026-12-23 on, for now its unstable nightly. Ethernet
+needs the kernel at 6.18.68-r4 or later; the shared folder needs it at
+6.18.68-r7 and `base-skinkmax` at 0.1-r20 or later. With an older core or
+main program, Skink Max is on PPP as before.
 
 ## What's here
 
