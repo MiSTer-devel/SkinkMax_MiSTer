@@ -6,8 +6,8 @@
 #
 # Generated from VexiiRiscv commit 0896e24a with relaxed-bitmanip.patch (below).
 # Needs sbt and a JDK (jni.h).
-# The options are the ones measured in
-# https://bleach86.github.io/skinkmax-os/hardware/cpu.html, plus:
+# The options are in the generator command below. Besides RV64GC with
+# supervisor mode, branch prediction and the MMU, they give:
 # 32K 8-way caches (a way can be at most a 4K page: the caches are indexed
 # with the address before translation), 64-bit memory buses to match the
 # DDR3 port, the cycle and instret counters, and Skink Max's address map as

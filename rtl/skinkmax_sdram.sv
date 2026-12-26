@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Skink Max: the SDRAM board, video memory ("Video memory: the SDRAM" in
-// https://bleach86.github.io/skinkmax-os/hardware/memory.html).
+// Skink Max: the SDRAM board, video memory (the memory map in
+// https://bleach86.github.io/skinkmax-os/reference/machine/).
 // Three users: the framebuffer's scanout, reading runs of words, the
 // CPU's uncached accesses at 0x6000_0000, a 64-bit word at a time, and the
 // GUS (skinkmax_gus): its sample memory, read 8 words (16 bytes, a line of
