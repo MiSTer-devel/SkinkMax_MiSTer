@@ -6,16 +6,28 @@
 // GUS (skinkmax_gus): its sample memory, read 8 words (16 bytes, a line of
 // its cache) at a time and written a word at a time.
 //
-// THE CHIPS. MiSTer's 128 MB board: two of Alliance's AS4C32M16SB (-7), each
-// 32M x 16: 4 banks of 8192 rows of 1024 columns. The board has one chip
-// select, inverted on its way to the second chip, so nCS is the top address
-// bit: low talks to the first chip, high to the second. The board also ties
+// THE CHIPS. MiSTer's boards, any of the three sizes:
+//   128 MB  two of Alliance's AS4C32M16SB (-7), each 32M x 16: 4 banks of
+//           8192 rows of 1024 columns. The board has one chip select,
+//           inverted on its way to the second chip, so nCS is an address
+//           bit: low talks to the first chip, high to the second
+//    64 MB  one of the same chip
+//    32 MB  one AS4C16M16SA, 16M x 16: the same, but 512 columns
+// The board also ties
 // each chip's DQM pins to A12 and A11 (DQMH, DQML), so those two address bits
 // are the byte mask on a READ or WRITE, and must be low two edges before a
 // read's word comes out. The FPGA's DQML/DQMH pins carry the same.
 //
-// A 16-bit word's address, 26 bits: {chip, row (13), bank (2), column (10)}.
-// Consecutive 2K pages go round the banks.
+// A 16-bit word's address, 26 bits: {chip, column bit 9, row (13), bank (2),
+// column bits 8-0}. Consecutive 1K pages go round the banks. The two bits a
+// smaller board hasn't are at the top, so the first 32 MB is the same
+// memory on every board, and the first 64 MB on the two larger: nothing
+// needs to know the board's size.
+//
+// The GUS's megabyte is the last of the 128 to the CPU (0x67F0_0000), which
+// a smaller board hasn't, so it changes places with the last of the first
+// 32 (`place` below). All that's used is then in the first 32 MB: the
+// picture, from the bottom up, in 31 of them, and the GUS's memory.
 //
 // TIMING. The datasheet's (Rev 1.2, March 2020) Table 16, -7 grade, the
 // numbers Skink 2's controller uses (Skink2_MiSTer, rtl/ext_ram_sdram.sv):
@@ -57,7 +69,7 @@ module skinkmax_sdram
 (
 	input             clk,
 
-	// The scanout: a run of words within one row
+	// The scanout: a run of words within one row (512 words)
 	input             fb_valid,
 	input      [25:0] fb_addr,      // the first 16-bit word
 	input       [6:0] fb_len,       // 1 to 64 words
@@ -180,7 +192,12 @@ wire do_gus = idle && !do_ref && gus_valid;
 wire do_fb  = idle && !do_ref && !do_gus && fb_valid && (cpu_last || !cpu_valid);
 wire do_cpu = idle && !do_ref && !do_gus && !do_fb && cpu_valid;
 
-wire [25:0] new_addr = do_gus ? gus_addr : do_fb ? fb_addr : {cpu_addr, 2'b00};
+// Megabytes 31 and 127 change places (above): 7'h1F and 7'h7F differ in the
+// top two bits alone
+function automatic [25:0] place(input [25:0] a);
+	place = {a[25:24] ^ {2{&a[23:19] && a[25] == a[24]}}, a[23:0]};
+endfunction
+wire [25:0] new_addr = do_gus ? place(gus_addr) : do_fb ? place(fb_addr) : place({cpu_addr, 2'b00});
 initial if (T_RCD < 2 || T_RCD > 4) $error("skinkmax_sdram: tRCD of %0d edges", T_RCD);
 wire  [6:0] new_len    = do_gus ? (gus_write ? 7'd1 : 7'd8) : do_fb ? fb_len : 7'd4;
 wire  [6:0] fb_end_raw = 7'(END_READ_ADD) + fb_len;
@@ -257,7 +274,7 @@ always @(posedge clk) begin
 		rw_wait  <= 2'(T_RCD - 1);
 		rw_left  <= new_len;
 		wr       <= do_gus ? gus_write : do_cpu && cpu_write;
-		col      <= new_addr[9:0];
+		col      <= {new_addr[24], new_addr[8:0]};
 		wdata    <= do_gus ? {48'd0, gus_wdata} : cpu_wdata;
 		wmask    <= do_gus ? {6'd0, gus_mask} : cpu_mask;
 		if (!do_gus) cpu_last <= do_cpu;
@@ -266,8 +283,8 @@ always @(posedge clk) begin
 		gus_take <= do_gus;
 		{nx_ras_n, nx_cas_n, nx_we_n} <= C_ACT;
 		nx_cs_n  <= new_addr[25];
-		nx_ba    <= new_addr[11:10];
-		nx_a     <= new_addr[24:12];
+		nx_ba    <= new_addr[10:9];
+		nx_a     <= new_addr[23:11];
 	end
 
 	// ---- The access under way ----
@@ -284,7 +301,7 @@ always @(posedge clk) begin
 			{nx_ras_n, nx_cas_n, nx_we_n} <= wr ? C_WRITE : C_READ;
 			nx_a[9:0] <= col;
 			nx_a[10]  <= last;                                  // auto precharge
-			col       <= col + 1'd1;
+			col[8:0]  <= col[8:0] + 1'd1;
 			rw_left   <= rw_left - 1'd1;
 			if (wr) begin
 				nx_a[12:11] <= ~wmask[1:0];

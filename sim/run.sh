@@ -11,6 +11,8 @@
 #   DELAYS=fast  the SDRAM board's delays at the short end of the window the
 #   DELAYS=slow  controller's read timing allows (skinkmax_sdram.sv), each a
 #                model of its own; the default is in between
+#   BOARD=64|32  a 64 MB or 32 MB SDRAM board in place of the 128 MB one, each
+#                a model of its own
 #   SEED=n       repeat a run's random start (it's printed)
 #   SD=FILE      a card in the SD slot holding the image FILE (sim/sd_slot_card.sv)
 #   SD_BAD_CRC=n the card sends block n with a wrong CRC16, once
@@ -29,6 +31,11 @@ case "$DELAYS" in
 	fast) OBJ=$OBJ-fast; DEFS="-GD_CLK=1.5 -GD_OUT=1.5 -GD_IN=0.5" ;;
 	slow) OBJ=$OBJ-slow; DEFS="-GD_CLK=5.0 -GD_OUT=5.0 -GD_IN=1.8" ;;
 	*) echo "DELAYS: fast or slow" >&2; exit 1 ;;
+esac
+case "$BOARD" in
+	""|128) ;;
+	64|32) OBJ=$OBJ-$BOARD; DEFS="$DEFS -GBOARD_MB=$BOARD" ;;
+	*) echo "BOARD: 128, 64 or 32" >&2; exit 1 ;;
 esac
 if [ -n "$TRACE_IO" ]; then OBJ=$OBJ-trace; DEFS="$DEFS +define+SKINKMAX_TRACE_IO"; fi
 SRC="rtl/vexii/VexiiRiscv.v rtl/skinkmax_cdc.sv rtl/skinkmax_clint.sv rtl/skinkmax_plic.sv rtl/skinkmax_spi.sv rtl/skinkmax_io.sv

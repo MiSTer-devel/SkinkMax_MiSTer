@@ -305,10 +305,10 @@ reg [15:0] d_lo = 0;
 
 skinkmax_sync sync_req (.clk(clk_mem), .d(req_t), .q(req_t_m));
 
-// A run: up to 64 words, not past the row's end. fb_valid and fb_len are
+// A run: up to 64 words, not past the row's end (512 words). fb_valid and fb_len are
 // an edge behind f_addr and f_left, which is fine: skinkmax_sdram starts
 // nothing new for at least 8 edges after taking a run.
-wire [10:0] room = 11'd1024 - {1'b0, f_addr[9:0]};
+wire [10:0] room = 11'd512 - {2'b00, f_addr[8:0]};
 wire [10:0] run  = f_left < room ? f_left : room;
 assign fb_addr = f_addr;
 
