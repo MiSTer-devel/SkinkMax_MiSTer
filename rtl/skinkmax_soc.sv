@@ -19,7 +19,8 @@
 
 module skinkmax_soc
 #(
-	parameter [63:0] CLK_HZ = 64'd70_000_000
+	parameter [63:0] CLK_HZ = 64'd70_000_000,
+	parameter integer WDT_INTERVAL = 30   // the watchdog's, 2^30 clocks (skinkmax_wdt)
 )
 (
 	input             clk,
@@ -146,8 +147,8 @@ end
 //
 // Each word the loader writes into RAM also goes into block RAM, with its
 // byte enables, for a program of up to 16 KB (the boot loader is under
-// 6 KB). A reset, the OSD's or 0x7777 written to the reset register
-// (skinkmax_io), writes the copy back into RAM with the CPU held, so the
+// 6 KB). A reset, the OSD's, the watchdog's (skinkmax_wdt) or 0x7777 written
+// to the reset register (skinkmax_io), writes the copy back into RAM with the CPU held, so the
 // CPU, starting at 0x80000000 as ever, starts the loader again. A program
 // too big for the copy is left as it is in RAM, as before.
 
@@ -163,7 +164,8 @@ reg [10:0] rp_i = 0;
 reg [71:0] rp_q;
 reg        reset_was = 0;
 wire       rp_done;
-wire       reboot;
+wire       reg_reboot, wdt_reboot;   // the reset register, the watchdog
+wire       reboot = reg_reboot || wdt_reboot;
 wire       replaying = rp_state != RP_IDLE;
 
 // The loader's write is copied as the DDR3 port takes it (below)
@@ -330,7 +332,7 @@ skinkmax_io #(.TIMEBASE_HZ(CLK_HZ)) io
 (
 	.clk(clk),
 	.reset(cpu_reset),
-	.reboot(reboot),
+	.reboot(reg_reboot),
 	.cmd_valid(io_cmd_valid),
 	.cmd_ready(io_cmd_ready),
 	.cmd_write(io_cmd_write),
@@ -668,12 +670,32 @@ wire        mix_cut;    // the sum below is held at an end (counted in skinkmax_
 
 // The version, in [63:56] of +0x08: 0 is a core with the old sound device,
 // whose page this was, and no SB16; 1 has the SB16; 2 has the mailbox too
-// (skinkmax_io), which answers an error on one before it. The rest reads 0 and ignores writes: that
-// device's driver, in older kernels, still looks for it here
-localparam [7:0] VERSION = 8'd2;
-reg version_was = 0;
-always @(posedge clk) version_was <= dev_offset[11:3] == 9'd1;
-assign version_rdata = version_was ? {VERSION, 56'd0} : 64'd0;
+// (skinkmax_io), which answers an error on one before it; 3 has the
+// watchdog, at +0x100 here, and the pads' L2, R2, L3 and R3. The rest reads
+// 0 and ignores writes: that device's driver, in older kernels, still looks
+// for it here
+localparam [7:0] VERSION = 8'd3;
+reg         version_was = 0, wdt_was = 0;
+wire        wdt_here = dev_offset[11:4] == 8'h10;
+wire [63:0] wdt_rdata;
+always @(posedge clk) begin
+	version_was <= dev_offset[11:3] == 9'd1;
+	wdt_was     <= wdt_here;
+end
+assign version_rdata = version_was ? {VERSION, 56'd0} : wdt_was ? wdt_rdata : 64'd0;
+
+skinkmax_wdt #(.INTERVAL(WDT_INTERVAL)) wdt
+(
+	.clk(clk),
+	.reset(cpu_reset),
+	.sel(dev_sel && page == PAGE_VERSION && wdt_here),
+	.write(io_cmd_write),
+	.offset(dev_offset[3]),
+	.wdata(io_cmd_data),
+	.mask(io_cmd_mask),
+	.rdata(wdt_rdata),
+	.fire(wdt_reboot)
+);
 
 wire        opl3_busy, gus_busy, gus_rwait;
 // The SB16's page has the OPL3's ports too

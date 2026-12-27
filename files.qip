@@ -23,6 +23,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_sb16.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_sb16_rate.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_mix.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_rng.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_wdt.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_uart.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/skinkmax_memstat.sv
 set_global_assignment -name QIP_FILE rtl/opl3/opl3.qip

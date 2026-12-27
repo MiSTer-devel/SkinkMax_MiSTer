@@ -111,7 +111,8 @@ reg  [15:0] analog_r [6];
 wire [15:0] audio_l, audio_r;
 initial for (int i = 0; i < 6; i++) begin joystick[i] = 0; analog_l[i] = 0; analog_r[i] = 0; end
 
-skinkmax_soc soc
+// The watchdog's intervals are 2^14 clocks here, not 2^30
+skinkmax_soc #(.WDT_INTERVAL(14)) soc
 (
 	.clk(clk_sys), .clk_mem(clk_mem), .clk_vid(clk_vid), .clk_opl(clk_opl), .clk_sd(clk_sd), .reset(reset),
 	.ioctl_download(ioctl_download), .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr),
