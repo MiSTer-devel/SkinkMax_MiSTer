@@ -325,7 +325,7 @@ wire [63:0] dev_rdata;
 wire [11:0] video_offset;
 wire [63:0] video_rdata;
 wire        sd_push, sd_full, sd_done, sd_rsp_empty, sd_rsp_pop;
-wire [96:0] sd_entry;
+wire [603:0] sd_entry;
 wire [63:0] sd_rsp_data;
 
 skinkmax_io #(.TIMEBASE_HZ(CLK_HZ)) io
@@ -510,7 +510,7 @@ wire [25:0] fb_addr;
 wire  [6:0] fb_len;
 wire [15:0] fb_data;
 wire        cpu_empty, cpu_pop, rsp_push;
-wire [96:0] cpu_entry;
+wire [603:0] cpu_entry;
 wire [63:0] rsp_data;
 wire  [1:0] sd_dqm;
 wire        gus_mem_valid, gus_mem_write, gus_mem_take, gus_mem_rvalid;
@@ -518,7 +518,8 @@ wire [25:0] gus_mem_addr;
 wire [15:0] gus_mem_wdata, gus_mem_rdata;
 wire  [1:0] gus_mem_mask;
 
-skinkmax_afifo #(.W(97), .AW(3)) sd_cmd_fifo
+// Lines written and words read, into the SDRAM's clock: 4 at most
+skinkmax_afifo #(.W(604), .AW(2)) sd_cmd_fifo
 (
 	.wclk(clk),
 	.wr(sd_push),
@@ -554,10 +555,11 @@ skinkmax_sdram sdram
 	.fb_dvalid(fb_dvalid),
 	.fb_data(fb_data),
 	.cpu_valid(!cpu_empty),
-	.cpu_write(cpu_entry[96]),
-	.cpu_addr(cpu_entry[95:72]),
-	.cpu_wdata(cpu_entry[71:8]),
-	.cpu_mask(cpu_entry[7:0]),
+	.cpu_write(cpu_entry[603]),
+	.cpu_addr(cpu_entry[602:579]),
+	.cpu_words(cpu_entry[578:576]),
+	.cpu_wdata(cpu_entry[575:64]),
+	.cpu_mask(cpu_entry[63:0]),
 	.cpu_pop(cpu_pop),
 	.rsp_push(rsp_push),
 	.rsp_data(rsp_data),
