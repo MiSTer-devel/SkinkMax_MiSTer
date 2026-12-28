@@ -14,7 +14,8 @@
 //     Alliance's AS4C32M16SB by its datasheet, every rule it breaks counted),
 //     the second selected by nCS high, as the board's inverter does; DQM
 //     from A12/A11, as the board wires it; the board's delays D_CLK (the
-//     chip's clock), D_OUT (our pins to the chip) and D_IN (back).
+//     chip's clock), D_OUT (our pins to the chip) and D_IN (back). BOARD_MB
+//     64 leaves the second chip out, and 32 makes the first a 16M x 16.
 //   * The screen: every frame that differs from the last is written to
 //     FRAMES/frame_NNN.ppm, and each frame's size is checked, and each
 //     vblank's timing against VGA's: 640x480's (45 lines, vsync negative,
@@ -55,7 +56,8 @@ module tb_soc
 	parameter real D_CLK = 4.0,
 	parameter real D_OUT = 4.0,
 	parameter real D_IN  = 1.5,
-	parameter real D_SD  = 3.0
+	parameter real D_SD  = 3.0,
+	parameter integer BOARD_MB = 128   // the SDRAM board: 128, 64 or 32
 );
 
 // ---- Clocks: 70 MHz, 116.67 MHz, 25 MHz, the OPL3's 12.727 MHz, and ----
@@ -109,7 +111,8 @@ reg  [15:0] analog_r [6];
 wire [15:0] audio_l, audio_r;
 initial for (int i = 0; i < 6; i++) begin joystick[i] = 0; analog_l[i] = 0; analog_r[i] = 0; end
 
-skinkmax_soc soc
+// The watchdog's intervals are 2^14 clocks here, not 2^30
+skinkmax_soc #(.WDT_INTERVAL(14)) soc
 (
 	.clk(clk_sys), .clk_mem(clk_mem), .clk_vid(clk_vid), .clk_opl(clk_opl), .clk_sd(clk_sd), .reset(reset),
 	.ioctl_download(ioctl_download), .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr),
@@ -158,7 +161,7 @@ always @(chip0_oe or chip1_oe)
 		$display("[BOARD] %.1f ns: both chips drive the bus", $realtime);
 	end
 
-sdram_chip chip0
+sdram_chip #(.COLS(BOARD_MB == 32 ? 9 : 10)) chip0
 (
 	.clk(chip_clk), .cke(1'b1),
 	.cs_n(chip_in[18]), .ras_n(chip_in[17]), .cas_n(chip_in[16]), .we_n(chip_in[15]),
@@ -168,7 +171,7 @@ sdram_chip chip0
 sdram_chip chip1
 (
 	.clk(chip_clk), .cke(1'b1),
-	.cs_n(!chip_in[18]), .ras_n(chip_in[17]), .cas_n(chip_in[16]), .we_n(chip_in[15]),
+	.cs_n(BOARD_MB == 128 ? !chip_in[18] : 1'b1), .ras_n(chip_in[17]), .cas_n(chip_in[16]), .we_n(chip_in[15]),
 	.ba(chip_in[14:13]), .a(chip_in[12:0]), .dqml(chip_in[11]), .dqmh(chip_in[12]),
 	.dq_i(chip_dq_i), .host_oe(host_oe), .dq_o(chip1_dq), .dq_oe(chip1_oe)
 );

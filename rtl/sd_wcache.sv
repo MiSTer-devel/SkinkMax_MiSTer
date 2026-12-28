@@ -55,6 +55,17 @@
 // 2026-12-06).  As MLABs they cost ALMs, and the write address's hold into
 // the MLAB's own address register failed at -40 C by 0.09 ns: an M10K
 // registers its address in the block.
+//
+// The lookups go one slot a cycle (Skink Max, 2026-12-13): the guest's
+// sector against the slots, the sector after the run's last, the lowest
+// sector waiting, and the slots freed after a run.  Done all at once over 32
+// slots they took 4,700 ALMs, a ninth of the chip; a sector's bytes take 512
+// cycles and Main's round trip milliseconds, so the 34 cycles a lookup takes
+// now are lost in them.  The slots' sectors are in two small RAMs written
+// alike, one read by the guest's lookup and one by the host's.  A slot's
+// sector is written the cycle it becomes one to look at, and a lookup only
+// believes a slot it could look at when it asked for the sector, so it
+// never compares a sector being written.
 module sd_wcache #(
 	parameter int SLOTS = 8,                // write slots: a power of two, 2 to 32
 	parameter int WINS  = 2,                // read windows: 1 or more
@@ -94,7 +105,10 @@ module sd_wcache #(
 	logic          s_old   [SLOTS];         // a newer copy in another slot
 	logic          s_cap   [SLOTS];         // being written by the guest
 	logic          s_torn  [SLOTS];         // rewritten while Main took it
-	logic [31:0]   s_lba   [SLOTS];
+
+	// their sectors, the guest's lookup's copy and the host's
+	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] lba_g [0:SLOTS-1];
+	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] lba_h [0:SLOTS-1];
 
 	(* ramstyle = "M10K, no_rw_check" *) logic [7:0] mem [0:SLOTS*512-1];
 	logic [SW+8:0] wa;
@@ -117,12 +131,12 @@ module sd_wcache #(
 	// ---- the windows ----
 	logic          w_valid [WINS];
 	logic [31:0]   w_lba   [WINS];          // its first sector
-	logic  [5:0]   w_count [WINS];          // the sectors it has
+	logic  [5:0]   w_count     [WINS];          // the sectors it has
 	logic [15:0]   w_used  [WINS];          // `tick` when last read
 	logic [15:0]   tick;
 	logic          filling;                 // Main sending, into fill_w
 	logic [VW-1:0] fill_w;
-	logic  [5:0]   fill_count;              // the sectors in so far
+	logic  [5:0]   fill_count;                  // the sectors in so far
 	assign fill_count = {1'b0, h_buff_addr[13:9]};
 
 	// Main writes, the guest reads sectors already in
@@ -142,24 +156,41 @@ module sd_wcache #(
 	logic          run_acked;               // Main is taking it
 
 	// ---- looking up ----
-	logic          hit, hit_fly;            // the guest's sector, held
+	// The guest's: its sector against each slot that holds one (and isn't a
+	// copy superseded), a slot a cycle, the sector the cycle after it's
+	// asked for.  `hit` is the slot found, if it still holds the sector.
+	logic [SW:0]   gl_i;                    // the slot to ask for next
+	logic          gl_v, gl_e;              // a slot's sector in, and could it hit
+	logic [SW-1:0] gl_s;                    // which slot
+	logic [31:0]   gl_q;
+	logic          gl_hit;                  // found
 	logic [SW-1:0] hit_slot;
+	logic          hit, hit_fly;            // the guest's sector, held
+	always_ff @(posedge clk) gl_q <= lba_g[gl_i[SW-1:0]];
+	assign hit     = gl_hit && s_valid[hit_slot] && !s_old[hit_slot];
+	assign hit_fly = s_fly[hit_slot];
+
+	// The host's: a slot waiting to go to Main (held, not in the run, not a
+	// copy superseded, not being written), a slot a cycle, for the lowest
+	// sector waiting and then for the sector after the run's last
+	logic          waiting [SLOTS];
+	always_comb
+		for (int i = 0; i < SLOTS; i++)
+			waiting[i] = s_valid[i] && !s_fly[i] && !s_old[i] && !s_cap[i];
+	logic [SW:0]   hl_i;
+	logic          hl_v, hl_e;
+	logic [SW-1:0] hl_s;
+	logic [31:0]   hl_q;
+	always_ff @(posedge clk) hl_q <= lba_h[hl_i[SW-1:0]];
+	logic          hl_ok;                   // the slot in still waiting
+	assign hl_ok = hl_v && hl_e && waiting[hl_s];
+	logic          nxt;                     // run_next, held and waiting
+	assign nxt = hl_ok && hl_q == run_next;
+
 	logic          free;                    // a slot free
 	logic [SW-1:0] free_slot;
-	logic          nxt;                     // run_next, held and waiting
-	logic [SW-1:0] nxt_slot;
 	always_comb begin
-		hit = 1'b0; hit_slot = '0; hit_fly = 1'b0;
 		free = 1'b0; free_slot = '0;
-		nxt = 1'b0; nxt_slot = '0;
-		for (int i = 0; i < SLOTS; i++) begin
-			if (s_valid[i] && !s_old[i] && s_lba[i] == g_lba) begin
-				hit = 1'b1; hit_slot = SW'(i); hit_fly = s_fly[i];
-			end
-			if (s_valid[i] && !s_fly[i] && !s_old[i] && !s_cap[i] && s_lba[i] == run_next) begin
-				nxt = 1'b1; nxt_slot = SW'(i);
-			end
-		end
 		for (int i = SLOTS - 1; i >= 0; i--)
 			if (!s_valid[i]) begin free = 1'b1; free_slot = SW'(i); end
 	end
@@ -196,27 +227,29 @@ module sd_wcache #(
 	end
 
 	// ---- the guest ----
-	typedef enum logic [2:0] { G_IDLE, G_CAP, G_HIT, G_WIN, G_GAP } g_t;
+	typedef enum logic [2:0] { G_IDLE, G_LOOK, G_ASK, G_CAP, G_HIT, G_WIN, G_GAP } g_t;
 	g_t            gs = G_IDLE;
 	logic [SW-1:0] g_slot, g_old_slot;
 	logic          g_supersede;
 	logic [VW-1:0] g_win;
 	logic [OW-1:0] g_off;
-	logic [11:0]   g_cycle;                 // cycles into the sector
+	logic [11:0]   g_cycle;                     // cycles into the sector
 	logic [2:0]    g_gap;
 	logic [8:0]    g_addr;
 	logic          g_out_wr;
 
 	// a read Main must answer
 	logic          rd_req;
-	assign rd_req = gs == G_IDLE && g_rd && !g_wr && !hit && !wh && !ww;
+	assign rd_req = gs == G_ASK && g_rd && !g_wr && !hit && !wh && !ww;
 
 	// ---- the host ----
-	typedef enum logic [2:0] { H_IDLE, H_PICK, H_WR, H_WR_XFER, H_RD, H_RD_XFER } h_t;
+	typedef enum logic [2:0] { H_IDLE, H_PICK, H_WR, H_WR_XFER, H_FREE, H_RD, H_RD_XFER } h_t;
 	h_t            hs = H_IDLE;
-	logic [SW:0]   pick_i;
 	logic          pick_any;
 	logic [SW-1:0] pick_slot;
+	logic [31:0]   pick_lba;
+	logic [SW:0]   free_k;                  // the run's slot to free next
+	logic [SW+1:0] took_count;                  // `took`, when Main finished
 	logic          h_ack_d;
 	logic [SW+1:0] took;                    // sectors Main took: its byte count / 512
 	// (hps_io's address stops at 16383, so all 16K, 32 sectors, shows as
@@ -227,6 +260,16 @@ module sd_wcache #(
 	assign g_buff_addr = g_addr;
 	assign g_buff_dout = gs == G_WIN ? wm_q : q_g;
 	assign g_buff_wr   = g_out_wr;
+
+	// a slot's sector, written as the guest's sector ends: on the edge the
+	// slot becomes one the lookups look at (G_CAP below)
+	logic lba_we;
+	assign lba_we = gs == G_CAP && g_cycle == 12'd512;
+	always_ff @(posedge clk)
+		if (lba_we) begin
+			lba_g[g_slot] <= g_lba;
+			lba_h[g_slot] <= g_lba;
+		end
 
 	assign ra_h       = {run[h_buff_addr[SW+8:9]], h_buff_addr[8:0]};
 	assign h_buff_din = q_h;
@@ -239,7 +282,26 @@ module sd_wcache #(
 		// ---- guest ----
 		case (gs)
 			G_IDLE:
-				if (g_wr) begin
+				if (g_wr || g_rd) begin
+					gl_i <= '0; gl_v <= 1'b0; gl_hit <= 1'b0;
+					gs <= G_LOOK;
+				end
+
+			// each slot's sector, the cycle after it's asked for
+			G_LOOK: begin
+				gl_v <= gl_i < SLOTS;
+				gl_s <= gl_i[SW-1:0];
+				gl_e <= s_valid[gl_i[SW-1:0]] && !s_old[gl_i[SW-1:0]];
+				if (gl_i < SLOTS) gl_i <= gl_i + 1'd1;
+				if (gl_v && gl_e && gl_q == g_lba) begin
+					gl_hit <= 1'b1; hit_slot <= gl_s;
+				end
+				if (gl_i == SLOTS && !gl_v) gs <= G_ASK;
+			end
+
+			G_ASK:
+				if (!g_wr && !g_rd) gs <= G_IDLE;
+				else if (g_wr) begin
 					if (hit && !(hit_fly && run_acked)) begin       // in place
 						g_slot <= hit_slot; g_supersede <= 1'b0;
 						s_cap[hit_slot] <= 1'b1;
@@ -277,7 +339,6 @@ module sd_wcache #(
 				end
 				if (s_fly[g_slot] && run_acked) s_torn[g_slot] <= 1'b1;
 				if (g_cycle == 12'd512) begin
-					s_lba[g_slot] <= g_lba;
 					s_old[g_slot] <= 1'b0;
 					s_cap[g_slot] <= 1'b0;
 					if (g_supersede) s_old[g_old_slot] <= 1'b1;
@@ -288,7 +349,7 @@ module sd_wcache #(
 			// the slot's bytes into sd_card's buffer: four cycles a byte
 			// (the read port is ours each other cycle), ack held past the last
 			G_HIT: begin
-				g_cycle <= g_cycle + 1'd1;
+				g_cycle  <= g_cycle + 1'd1;
 				ra_g <= {g_slot, g_cycle[10:2]};
 				if (g_cycle[11]) begin
 					gs <= G_GAP; g_gap <= '0;
@@ -301,7 +362,7 @@ module sd_wcache #(
 			// the window's bytes into sd_card's buffer: two cycles a byte,
 			// ack held past the last
 			G_WIN: begin
-				g_cycle <= g_cycle + 1'd1;
+				g_cycle   <= g_cycle + 1'd1;
 				wm_ra <= {g_win, g_off, g_cycle[9:1]};
 				if (g_cycle[10]) begin
 					gs <= G_GAP; g_gap <= '0;
@@ -328,83 +389,104 @@ module sd_wcache #(
 					h_lba <= g_lba; h_blk_cnt <= 6'(WSEC - 1); h_rd <= 1'b1;
 					hs <= H_RD;
 				end else begin
-					pick_i <= '0; pick_any <= 1'b0;
+					hl_i <= '0; hl_v <= 1'b0; pick_any <= 1'b0;
 					hs <= H_PICK;
 				end
 
-			// the lowest sector waiting
+			// the lowest sector waiting: each slot's, the cycle after it's
+			// asked for
 			H_PICK:
 				if (rd_req) hs <= H_IDLE;
-				else if (pick_i < SLOTS) begin
-					if (s_valid[pick_i[SW-1:0]] && !s_fly[pick_i[SW-1:0]] && !s_old[pick_i[SW-1:0]]
-						&& !s_cap[pick_i[SW-1:0]]
-						&& (!pick_any || s_lba[pick_i[SW-1:0]] < s_lba[pick_slot])) begin
-						pick_any <= 1'b1; pick_slot <= pick_i[SW-1:0];
+				else begin
+					hl_v <= hl_i < SLOTS;
+					hl_s <= hl_i[SW-1:0];
+					hl_e <= waiting[hl_i[SW-1:0]];
+					if (hl_i < SLOTS) hl_i <= hl_i + 1'd1;
+					if (hl_ok && (!pick_any || hl_q < pick_lba)) begin
+						pick_any <= 1'b1; pick_slot <= hl_s; pick_lba <= hl_q;
 					end
-					pick_i <= pick_i + 1'd1;
-				end else if (pick_any) begin
-					run[0]    <= pick_slot;
-					run_count <= 1;
-					run_lo    <= s_lba[pick_slot];
-					run_next  <= s_lba[pick_slot] + 1;
-					run_acked <= 1'b0;
-					s_fly[pick_slot] <= 1'b1;
-					h_lba     <= s_lba[pick_slot];
-					h_blk_cnt <= '0;
-					h_wr      <= 1'b1;
-					hs <= H_WR;
-				end else
-					hs <= H_IDLE;
+					if (hl_i == SLOTS && !hl_v) begin
+						if (pick_any) begin
+							run[0]    <= pick_slot;
+							run_count     <= 1;
+							run_lo    <= pick_lba;
+							run_next  <= pick_lba + 1;
+							run_acked <= 1'b0;
+							s_fly[pick_slot] <= 1'b1;
+							h_lba     <= pick_lba;
+							h_blk_cnt <= '0;
+							h_wr      <= 1'b1;
+							hl_i <= '0; hl_v <= 1'b0;
+							hs <= H_WR;
+						end else
+							hs <= H_IDLE;
+					end
+				end
 
-			// asked; the sectors after it join till Main starts
-			H_WR:
+			// asked; the sectors after it join till Main starts, the slots
+			// looked at round and round, one a cycle
+			H_WR: begin
+				hl_v <= 1'b1;
+				hl_s <= hl_i[SW-1:0];
+				hl_e <= waiting[hl_i[SW-1:0]];
+				hl_i <= (SW+1)'(hl_i[SW-1:0] + 1'd1);
 				if (h_ack) begin
 					h_wr <= 1'b0; run_acked <= 1'b1;
 					hs <= H_WR_XFER;
 				end else if (nxt && run_count < SLOTS) begin
-					run[run_count[SW-1:0]] <= nxt_slot;
-					run_count <= run_count + 1'd1;
+					run[run_count[SW-1:0]] <= hl_s;
+					run_count     <= run_count + 1'd1;
 					run_next  <= run_next + 1;
 					h_blk_cnt <= 6'(run_count);
-					s_fly[nxt_slot] <= 1'b1;
+					s_fly[hl_s] <= 1'b1;
 				end
+			end
 
-			// Main's done: the sectors it took are free, unless rewritten
-			// meanwhile; the rest wait for the next run.  Windows over any
-			// of them are dropped: they may have been read before it.
+			// Main's done.  Windows over any of the run's sectors are
+			// dropped: they may have been read before it
 			H_WR_XFER:
 				if (h_ack_d && !h_ack) begin
-					for (int k = 0; k < SLOTS; k++)
-						if (k < run_count) begin
-							if ((k < took && !s_torn[run[k]]) || s_old[run[k]]) begin
-								s_valid[run[k]] <= 1'b0; s_old[run[k]] <= 1'b0;
-							end
-							s_fly[run[k]]  <= 1'b0;
-							s_torn[run[k]] <= 1'b0;
-						end
 					for (int v = 0; v < WINS; v++)
 						if ({1'b0, w_lba[v]} < {1'b0, run_lo} + 33'(run_count)
 							&& {1'b0, run_lo} < {1'b0, w_lba[v]} + 33'(WSEC))
 							w_valid[v] <= 1'b0;
+					took_count <= took;
+					free_k <= '0;
+					hs <= H_FREE;
+				end
+
+			// the sectors it took are free, unless rewritten meanwhile; the
+			// rest wait for the next run.  A slot a cycle
+			H_FREE:
+				if (free_k < run_count) begin
+					if (((SW+2)'(free_k) < took_count && !s_torn[run[free_k[SW-1:0]]])
+						|| s_old[run[free_k[SW-1:0]]]) begin
+						s_valid[run[free_k[SW-1:0]]] <= 1'b0;
+						s_old[run[free_k[SW-1:0]]]   <= 1'b0;
+					end
+					s_fly[run[free_k[SW-1:0]]]  <= 1'b0;
+					s_torn[run[free_k[SW-1:0]]] <= 1'b0;
+					free_k <= free_k + 1'd1;
+				end else begin
 					run_acked <= 1'b0;
 					hs <= H_IDLE;
 				end
 
 			// asked
 			H_RD:      if (h_ack) begin
-				h_rd <= 1'b0;
-				w_lba[fill_w]   <= h_lba;
-				w_count[fill_w]     <= 6'(WSEC);
-				w_used[fill_w]  <= tick;
-				w_valid[fill_w] <= 1'b1;
-				filling <= 1'b1;
-				hs <= H_RD_XFER;
-			end
+						   h_rd <= 1'b0;
+						   w_lba[fill_w]   <= h_lba;
+						   w_count[fill_w]     <= 6'(WSEC);
+						   w_used[fill_w]  <= tick;
+						   w_valid[fill_w] <= 1'b1;
+						   filling <= 1'b1;
+						   hs <= H_RD_XFER;
+					   end
 			H_RD_XFER: if (h_ack_d && !h_ack) begin
-				w_count[fill_w] <= fill_count;
-				filling <= 1'b0;
-				hs <= H_IDLE;
-			end
+						   w_count[fill_w] <= fill_count;
+						   filling <= 1'b0;
+						   hs <= H_IDLE;
+					   end
 			default:   hs <= H_IDLE;
 		endcase
 
@@ -420,12 +502,13 @@ module sd_wcache #(
 	initial begin
 		for (int i = 0; i < SLOTS; i++) begin
 			s_valid[i] = 1'b0; s_fly[i] = 1'b0; s_old[i] = 1'b0;
-			s_cap[i] = 1'b0; s_torn[i] = 1'b0; s_lba[i] = '0;
+			s_cap[i] = 1'b0; s_torn[i] = 1'b0;
 		end
 		for (int v = 0; v < WINS; v++) begin
 			w_valid[v] = 1'b0; w_lba[v] = '0; w_count[v] = '0; w_used[v] = '0;
 		end
 		h_rd = 1'b0; h_wr = 1'b0; h_blk_cnt = '0; h_lba = '0;
 		run_acked = 1'b0; run_count = '0; filling = 1'b0; tick = '0;
+		gl_hit = 1'b0; gl_v = 1'b0; hl_v = 1'b0;
 	end
 endmodule

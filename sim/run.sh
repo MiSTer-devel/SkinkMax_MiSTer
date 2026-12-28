@@ -11,6 +11,8 @@
 #   DELAYS=fast  the SDRAM board's delays at the short end of the window the
 #   DELAYS=slow  controller's read timing allows (skinkmax_sdram.sv), each a
 #                model of its own; the default is in between
+#   BOARD=64|32  a 64 MB or 32 MB SDRAM board in place of the 128 MB one, each
+#                a model of its own
 #   SEED=n       repeat a run's random start (it's printed)
 #   SD=FILE      a card in the SD slot holding the image FILE (sim/sd_slot_card.sv)
 #   SD_BAD_CRC=n the card sends block n with a wrong CRC16, once
@@ -30,10 +32,15 @@ case "$DELAYS" in
 	slow) OBJ=$OBJ-slow; DEFS="-GD_CLK=5.0 -GD_OUT=5.0 -GD_IN=1.8" ;;
 	*) echo "DELAYS: fast or slow" >&2; exit 1 ;;
 esac
+case "$BOARD" in
+	""|128) ;;
+	64|32) OBJ=$OBJ-$BOARD; DEFS="$DEFS -GBOARD_MB=$BOARD" ;;
+	*) echo "BOARD: 128, 64 or 32" >&2; exit 1 ;;
+esac
 if [ -n "$TRACE_IO" ]; then OBJ=$OBJ-trace; DEFS="$DEFS +define+SKINKMAX_TRACE_IO"; fi
 SRC="rtl/vexii/VexiiRiscv.v rtl/skinkmax_cdc.sv rtl/skinkmax_clint.sv rtl/skinkmax_plic.sv rtl/skinkmax_spi.sv rtl/skinkmax_io.sv
 	rtl/skinkmax_ddr.sv rtl/skinkmax_dma.sv rtl/skinkmax_sdram.sv rtl/skinkmax_video.sv rtl/skinkmax_rtc.sv rtl/skinkmax_ps2.sv
-	rtl/skinkmax_input.sv rtl/skinkmax_rng.sv rtl/skinkmax_uart.sv rtl/skinkmax_memstat.sv
+	rtl/skinkmax_input.sv rtl/skinkmax_rng.sv rtl/skinkmax_wdt.sv rtl/skinkmax_uart.sv rtl/skinkmax_memstat.sv
 	rtl/skinkmax_opl3.sv rtl/skinkmax_soc.sv sys/hps_io.sv
 	rtl/skinkmax_imgcard.sv rtl/sd_wcache.sv rtl/skinkmax_sd_card.sv sim/altsyncram.v sim/main_sd.sv
 	rtl/opl3/opl3_pkg.sv rtl/opl3/afifo.v rtl/opl3/synchronizer.sv rtl/opl3/edge_detector.sv

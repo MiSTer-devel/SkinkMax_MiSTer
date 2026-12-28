@@ -1,0 +1,139 @@
+diff --git a/src/main/scala/vexiiriscv/Param.scala b/src/main/scala/vexiiriscv/Param.scala
+index a621b1f..707aa48 100644
+--- a/src/main/scala/vexiiriscv/Param.scala
++++ b/src/main/scala/vexiiriscv/Param.scala
+@@ -160,6 +160,8 @@ class ParamSimple() {
+   var lsuSoftwarePrefetch = false
+   var lsuHardwarePrefetch = "none"
+   var lsuStoreBufferSlots = 0
++  var lsuIoPostBase = BigInt(0)
++  var lsuIoPostSize = BigInt(0)
+   var lsuStoreBufferOps = 0
+   var lsuL1Enable = false
+   var lsuL1Sets = 64
+@@ -833,6 +835,10 @@ class ParamSimple() {
+       .text("Set the LSU L1 set count; default: 64.")
+     opt[Int]("lsu-l1-ways").unbounded().action { (v, c) => lsuL1Ways = v }
+       .text("Set the LSU L1 way count; default: 1.")
++    opt[Map[String, String]]("lsu-io-post").action { (v, c) =>
++      lsuIoPostBase = BigInt(v("base"), 16)
++      lsuIoPostSize = BigInt(v("size"), 16)
++    } text("Uncached stores to this region (base=HEX,size=HEX, a power of two and aligned) are posted: the CPU goes on without waiting for them")
+     opt[Int]("lsu-l1-store-buffer-slots").action { (v, c) => lsuStoreBufferSlots = v }
+       .text("Set the LSU L1 store buffer slot count; default: 0.")
+     opt[Int]("lsu-l1-store-buffer-ops").action { (v, c) => lsuStoreBufferOps = v }
+@@ -1227,6 +1233,8 @@ class ParamSimple() {
+         storeRs2At = storeRs2Late.mux(2, 0),
+         storeBufferSlots = lsuStoreBufferSlots,
+         storeBufferOps = lsuStoreBufferOps,
++        ioPostBase = lsuIoPostBase,
++        ioPostSize = lsuIoPostSize,
+         softwarePrefetch = lsuSoftwarePrefetch,
+         withCbm = extension.withZicbom,
+         withLlcFlush = needLlc,
+diff --git a/src/main/scala/vexiiriscv/execute/lsu/LsuPlugin.scala b/src/main/scala/vexiiriscv/execute/lsu/LsuPlugin.scala
+index 40ee649..fbfb4db 100644
+--- a/src/main/scala/vexiiriscv/execute/lsu/LsuPlugin.scala
++++ b/src/main/scala/vexiiriscv/execute/lsu/LsuPlugin.scala
+@@ -80,7 +80,9 @@ class LsuPlugin(var layer : LaneLayer,
+                 var withLlcFlush : Boolean = false,
+                 var storeRs2At : Int = 0, //Note that currently, it only apply for integer store (not float store)
+                 var storeBufferSlots : Int = 0,
+-                var storeBufferOps : Int = 0) extends FiberPlugin with DBusAccessService with LsuCachelessBusProvider with LsuService with CmoService{
++                var storeBufferOps : Int = 0,
++                var ioPostBase : BigInt = 0,
++                var ioPostSize : BigInt = 0) extends FiberPlugin with DBusAccessService with LsuCachelessBusProvider with LsuService with CmoService{
+   import timingParameter._
+ 
+   if(withLlcFlush) assert(withCbm)
+@@ -693,17 +695,51 @@ class LsuPlugin(var layer : LaneLayer,
+ 
+       val scMiss = Bool() // (Store Conditional miss)
+ 
++      // Uncached stores to one region (a framebuffer) are posted: they go into a queue as the CPU commits them, and
++      // from there to the IO bus, in order. Any other IO access, a fence and an AMO wait until the queue is empty and
++      // each of its stores is answered, so only cached accesses can pass a posted store. Its bus errors are lost.
++      val post = (ioPostSize != 0) generate new Area {
++        assert(isPow2(ioPostSize) && ioPostBase % ioPostSize == 0)
++        val depth = 8
++        val push = Flow(LsuCachelessCmd(busParam))
++        push.valid := False
++        push.write := True
++        push.address := l1.PHYSICAL_ADDRESS
++        push.data := l1.WRITE_DATA
++        push.size := l1.SIZE
++        push.mask := l1.MASK
++        push.io := True
++        push.fromHart := True
++        push.hartId := Global.HART_ID
++        push.uopId := Decode.UOP_ID
++        push.id := 0
++        val pushed = push.stage()
++        val queue = StreamFifo(LsuCachelessCmd(busParam), depth)
++        queue.io.push.valid := pushed.valid
++        queue.io.push.payload := pushed.payload
++        val pop = queue.io.pop
++        val sent = pop.fire
++        val pending = Reg(UInt(4 bits)) init(0) // Stores on the bus and not answered yet
++        val busy = pushed.valid || pop.valid || queue.io.occupancy =/= 0 || pending =/= 0
++        // Room for the one in the push register and the one behind it
++        val full = RegNext(queue.io.occupancy >= depth - 3) init(False)
++        val hit = l1.PHYSICAL_ADDRESS.asBits.dropLow(log2Up(ioPostSize)) === B(ioPostBase >> log2Up(ioPostSize), Global.PHYSICAL_WIDTH - log2Up(ioPostSize) bits)
++        val doIt = isValid && l1.SEL && onPma.IO && FROM_LSU && l1.STORE && !l1.LOAD && !l1.ATOMIC && !l1.CLEAN && !l1.INVALID && hit
++        elp.freezeWhen(doIt && full)
++      }
++      val withPost = ioPostSize != 0
++
+       // Little state machine which handle IO accesses. Pipelined on all sides to avoid putting pressure on the FMax
+       val io = new Area {
+         // Give one cycle delay, allowing trap to happen before the IO access is emitted.
+         val tooEarly = RegNext(True) clearWhen(elp.isFreezed()) init(False)
+ 
+         val allowIt = RegNext(False) setWhen(!lsuTrap && !isCancel && FROM_LSU && !l1.CLEAN && !l1.INVALID) init(False)
+-        val doIt = isValid && l1.SEL && onPma.IO
++        val doIt = isValid && l1.SEL && onPma.IO && withPost.mux(!post.doIt, True)
+         val doItReg = RegNext(doIt) init(False)
+ 
+-        val cmdSent = RegInit(False) setWhen (bus.cmd.fire) clearWhen (!elp.isFreezed())
+-        bus.cmd.valid := doItReg && !cmdSent && allowIt && !tooEarly
++        val cmdSent = RegInit(False) setWhen (withPost.mux(bus.cmd.fire && !post.pop.valid, bus.cmd.fire)) clearWhen (!elp.isFreezed())
++        bus.cmd.valid := doItReg && !cmdSent && allowIt && !tooEarly && withPost.mux(!post.busy, True)
+         bus.cmd.write := l1.STORE
+         bus.cmd.address := l1.PHYSICAL_ADDRESS
+         bus.cmd.data := l1.WRITE_DATA
+@@ -714,7 +750,16 @@ class LsuPlugin(var layer : LaneLayer,
+         bus.cmd.hartId := Global.HART_ID
+         bus.cmd.uopId := Decode.UOP_ID
+ 
+-        val rsp = bus.rsp.toStream.halfPipe()
++        if(withPost) {
++          post.pop.ready := bus.cmd.ready
++          when(post.pop.valid) {
++            bus.cmd.valid := True
++            bus.cmd.payload := post.pop.payload
++          }
++          post.pending := post.pending + U(post.sent) - U(bus.rsp.valid && post.pending =/= 0)
++        }
++
++        val rsp = withPost.mux(bus.rsp.throwWhen(post.pending =/= 0), bus.rsp).toStream.halfPipe()
+         rsp.ready := !elp.isFreezed()
+ 
+         val freezeIt = doIt && (tooEarly || !rsp.valid && allowIt)
+@@ -993,6 +1038,7 @@ class LsuPlugin(var layer : LaneLayer,
+         }
+ 
+         if(withStoreBuffer) enable.setWhen((!storeBuffer.empty || !onAddress0.STORE_BUFFER_EMPTY))
++        if(withPost) enable.setWhen(post.busy)
+       }
+ 
+       val onLlcFlush = withLlcFlush generate new Area{
+@@ -1052,6 +1098,9 @@ class LsuPlugin(var layer : LaneLayer,
+             storeBuffer.holdHart.waitIt := True
+           }
+         }
++        if(withPost) when(!lsuTrap && post.doIt && down.isFiring) {
++          post.push.valid := True
++        }
+       }
+ 
+       val mmuNeeded = FROM_LSU || FROM_PREFETCH

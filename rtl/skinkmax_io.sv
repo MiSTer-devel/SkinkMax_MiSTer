@@ -30,11 +30,23 @@
 // device read the device holds with dev_rwait, answered when it lets go. Data sits in its
 // byte lanes of the 64-bit word, as the mask shows.
 //
-// The SDRAM's accesses go through a FIFO into its clock. A write is answered
-// as soon as it's in the FIFO, and the writes reach the SDRAM in order. A
-// read goes through the same FIFO, so it sees every write before it. A write
-// to the video registers waits until every SDRAM write before it is in the
-// SDRAM, so a picture drawn and then shown is all there when it's shown.
+// THE SDRAM is uncached, and its writes are combined: a write is answered at
+// once and goes into a buffer holding one 64-byte line, each byte with its
+// own mask bit, so a program copying a picture with 64-bit stores sends the
+// SDRAM a line at a time, one run of WRITEs, not a row opened and closed for
+// each word. The line goes to the SDRAM's FIFO (into its clock) when
+//   * a write is for another line (it starts the buffer afresh)
+//   * all 64 bytes are written
+//   * an SDRAM read comes, which then follows it, so it reads what was written
+//   * a video register is written
+//   * no write has come for QUIET cycles, so what's drawn and left (the
+//     console's text) reaches the screen without anything following it
+// The line goes as the words from its lowest written to its highest, with
+// their masks. The FIFO's entries reach the SDRAM in order.
+//
+// A write to the video registers waits until the buffer is empty and every
+// access before it is in the SDRAM, so a picture drawn and then shown is all
+// there when it's shown.
 
 //
 // A mailbox write is answered as soon as it's in mb_addr and the rest, and the
@@ -109,7 +121,7 @@ module skinkmax_io
 
 	// The SDRAM's FIFOs (skinkmax_afifo): accesses out, read data back
 	output            sd_push,
-	output     [96:0] sd_entry,     // {write, 64-bit word, data, mask}
+	output    [603:0] sd_entry,     // {write, 64-bit word, words less one, data, mask}
 	input             sd_full,
 	input             sd_done,      // every access pushed has started
 	input             sd_rsp_empty,
@@ -155,9 +167,30 @@ reg        dev_read = 0;     // the access answered now is a device read
 reg        dev_hold = 0;
 wire       dev_late = rsp_now && dev_read && dev_rwait;
 
+// The write-combining buffer: a line, its bytes written, the lowest and
+// highest 64-bit words written, and the cycles since its last write
+localparam integer QUIET = 32;
+reg         wc_valid = 0;
+reg  [20:0] wc_line  = 0;
+reg [511:0] wc_data  = 0;
+reg  [63:0] wc_mask  = 0;
+reg   [2:0] wc_lo    = 0;
+reg   [2:0] wc_hi    = 0;
+reg   [5:0] wc_quiet = 0;
+
+wire [20:0] c_line    = cmd_address[26:6];
+wire  [2:0] c_word    = cmd_address[5:3];
+wire        same_line = wc_valid && wc_line == c_line;
+// The line goes to the FIFO this cycle
+wire        wc_push   = wc_valid && !sd_full && !reset
+                     && (&wc_mask || wc_quiet == 6'(QUIET - 1)
+                         || (cmd_valid && is_sdram && !(cmd_write && same_line))
+                         || (cmd_valid && is_video && cmd_write));
+
 assign cmd_ready = !(is_log && cmd_write && lstate != L_IDLE)
-                && !(is_sdram && sd_full)
-                && !(is_video && cmd_write && !sd_done)
+                && !(is_sdram && cmd_write && wc_valid && !same_line && !wc_push)
+                && !(is_sdram && !cmd_write && (wc_valid || sd_full))
+                && !(is_video && cmd_write && (wc_valid || !sd_done))
                 && !(is_dev && dev_busy)
                 && !(is_mbox && mb_req)
                 && !sd_wait && !mb_wait
@@ -170,9 +203,35 @@ assign spi_sel      = take && is_spi;
 assign spi_offset   = {cmd_address[10:3], 3'b000};
 assign dev_sel      = take && is_dev;
 assign dev_offset   = {cmd_address[15:3], 3'b000};
-assign sd_push      = take && is_sdram && !reset;
-assign sd_entry     = {cmd_write, cmd_address[26:3], cmd_data, cmd_mask};
 assign sd_rsp_pop   = sd_wait && !sd_rsp_empty;
+
+// To the FIFO: the line, from its lowest word written, or a read
+wire        rd_push = take && is_sdram && !cmd_write && !reset;
+assign sd_push  = wc_push || rd_push;
+assign sd_entry = wc_push ? {1'b1, wc_line, wc_lo, wc_hi - wc_lo,
+                             wc_data >> {wc_lo, 6'd0}, wc_mask >> {wc_lo, 3'd0}}
+                          : {1'b0, cmd_address[26:3], 3'd0, 512'd0, 64'd0};
+
+wire wc_write = take && is_sdram && cmd_write && !reset;
+wire wc_fresh = !wc_valid || wc_push;   // the write starts the buffer afresh
+always @(posedge clk) begin
+	if (reset) wc_valid <= 0;
+	else if (wc_push && !wc_write) wc_valid <= 0;
+	if (wc_write) begin
+		wc_valid <= 1;
+		wc_line  <= c_line;
+		for (int i = 0; i < 8; i++)
+			if (c_word == 3'(i))
+				for (int b = 0; b < 8; b++)
+					if (cmd_mask[b]) wc_data[64*i + 8*b +: 8] <= cmd_data[8*b +: 8];
+		wc_mask  <= (wc_fresh ? 64'd0 : wc_mask) | (64'(cmd_mask) << {c_word, 3'd0});
+		wc_lo    <= wc_fresh || c_word < wc_lo ? c_word : wc_lo;
+		wc_hi    <= wc_fresh || c_word > wc_hi ? c_word : wc_hi;
+		wc_quiet <= 0;
+	end else if (wc_quiet != 6'(QUIET - 1)) begin
+		wc_quiet <= wc_quiet + 1'd1;
+	end
+end
 
 wire [63:0] clint_rdata;
 wire        clint_rerror;
@@ -246,7 +305,7 @@ always @(posedge clk) begin
 	reboot      <= take && !reset && is_rst && cmd_write && cmd_mask[1:0] == 2'b11
 	             && cmd_data[15:0] == 16'h7777;
 
-	if (take && is_sdram && !cmd_write && !reset) sd_wait <= 1;
+	if (rd_push) sd_wait <= 1;
 	if (reset && sd_wait) sd_orphan <= 1;
 	if (sd_rsp_pop) begin
 		sd_wait   <= 0;

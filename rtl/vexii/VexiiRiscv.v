@@ -38,16 +38,16 @@ module VexiiRiscv (
   input  wire          PrivilegedPlugin_logic_harts_0_int_m_software /* verilator public */ ,
   input  wire          PrivilegedPlugin_logic_harts_0_int_m_external /* verilator public */ ,
   input  wire          PrivilegedPlugin_logic_harts_0_int_s_external /* verilator public */ ,
-  output wire          LsuPlugin_logic_bus_cmd_valid,
+  output reg           LsuPlugin_logic_bus_cmd_valid,
   input  wire          LsuPlugin_logic_bus_cmd_ready,
-  output wire          LsuPlugin_logic_bus_cmd_payload_write,
-  output wire [31:0]   LsuPlugin_logic_bus_cmd_payload_address,
-  output wire [63:0]   LsuPlugin_logic_bus_cmd_payload_data,
-  output wire [1:0]    LsuPlugin_logic_bus_cmd_payload_size,
-  output wire [7:0]    LsuPlugin_logic_bus_cmd_payload_mask,
-  output wire          LsuPlugin_logic_bus_cmd_payload_io,
-  output wire          LsuPlugin_logic_bus_cmd_payload_fromHart,
-  output wire [15:0]   LsuPlugin_logic_bus_cmd_payload_uopId,
+  output reg           LsuPlugin_logic_bus_cmd_payload_write,
+  output reg  [31:0]   LsuPlugin_logic_bus_cmd_payload_address,
+  output reg  [63:0]   LsuPlugin_logic_bus_cmd_payload_data,
+  output reg  [1:0]    LsuPlugin_logic_bus_cmd_payload_size,
+  output reg  [7:0]    LsuPlugin_logic_bus_cmd_payload_mask,
+  output reg           LsuPlugin_logic_bus_cmd_payload_io,
+  output reg           LsuPlugin_logic_bus_cmd_payload_fromHart,
+  output reg  [15:0]   LsuPlugin_logic_bus_cmd_payload_uopId,
   input  wire          LsuPlugin_logic_bus_rsp_valid,
   input  wire          LsuPlugin_logic_bus_rsp_payload_error,
   input  wire [63:0]   LsuPlugin_logic_bus_rsp_payload_data,
@@ -247,6 +247,18 @@ module VexiiRiscv (
   wire       [11:0]   LsuPlugin_logic_onAddress0_arbiter_io_output_payload_storeId;
   wire       [2:0]    LsuPlugin_logic_onAddress0_arbiter_io_chosen;
   wire       [4:0]    LsuPlugin_logic_onAddress0_arbiter_io_chosenOH;
+  wire                LsuPlugin_logic_onCtrl_post_queue_io_push_ready;
+  wire                LsuPlugin_logic_onCtrl_post_queue_io_pop_valid;
+  wire                LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_write;
+  wire       [31:0]   LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_address;
+  wire       [63:0]   LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_data;
+  wire       [1:0]    LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_size;
+  wire       [7:0]    LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_mask;
+  wire                LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_io;
+  wire                LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_fromHart;
+  wire       [15:0]   LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_uopId;
+  wire       [3:0]    LsuPlugin_logic_onCtrl_post_queue_io_occupancy;
+  wire       [3:0]    LsuPlugin_logic_onCtrl_post_queue_io_availability;
   wire                FpuUnpackerPlugin_logic_unpacker_arbiter_io_inputs_0_ready;
   wire                FpuUnpackerPlugin_logic_unpacker_arbiter_io_inputs_1_ready;
   wire                FpuUnpackerPlugin_logic_unpacker_arbiter_io_output_valid;
@@ -2396,6 +2408,12 @@ module VexiiRiscv (
   wire                _zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_46;
   wire       [0:0]    _zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_47;
   wire                _zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_48;
+  wire       [31:0]   _zz_LsuPlugin_logic_onCtrl_post_hit;
+  wire       [3:0]    _zz_LsuPlugin_logic_onCtrl_post_pending;
+  wire       [3:0]    _zz_LsuPlugin_logic_onCtrl_post_pending_1;
+  wire       [0:0]    _zz_LsuPlugin_logic_onCtrl_post_pending_2;
+  wire       [3:0]    _zz_LsuPlugin_logic_onCtrl_post_pending_3;
+  wire       [0:0]    _zz_LsuPlugin_logic_onCtrl_post_pending_4;
   reg        [7:0]    _zz_LsuPlugin_logic_onCtrl_loadData_shifted;
   wire       [2:0]    _zz_LsuPlugin_logic_onCtrl_loadData_shifted_1;
   reg        [7:0]    _zz_LsuPlugin_logic_onCtrl_loadData_shifted_2;
@@ -5870,6 +5888,7 @@ module VexiiRiscv (
   wire                _zz_when_ExecuteLanePlugin_l306_1_7;
   wire                _zz_when_ExecuteLanePlugin_l306_1_8;
   wire                _zz_execute_freeze_valid;
+  wire                _zz_execute_freeze_valid_1;
   wire       [31:0]   _zz_WhiteboxerPlugin_logic_csr_access_payload_address;
   wire       [63:0]   _zz_WhiteboxerPlugin_logic_loadExecute_data;
   reg        [0:0]    _zz_WhiteboxerPlugin_logic_perf_candidatesCount;
@@ -8346,9 +8365,9 @@ module VexiiRiscv (
   wire       [31:0]   execute_ctrl3_down_Decode_UOP_lane0;
   wire                execute_ctrl3_down_LsuPlugin_logic_onCtrl_SC_MISS_lane0;
   wire       [63:0]   execute_ctrl3_down_LsuPlugin_logic_onCtrl_loadData_RESULT_lane0;
+  wire                execute_ctrl3_down_LsuPlugin_logic_onPma_IO_lane0;
   wire       [15:0]   execute_ctrl3_down_Decode_UOP_ID_lane0;
   wire       [1:0]    execute_ctrl3_down_LsuL1_SIZE_lane0;
-  wire                execute_ctrl3_down_LsuPlugin_logic_onPma_IO_lane0;
   reg        [63:0]   execute_ctrl3_up_float_RS2_lane0;
   wire                execute_ctrl3_down_AguPlugin_FLOAT_lane0;
   reg        [63:0]   execute_ctrl3_up_integer_RS2_lane0;
@@ -11099,8 +11118,8 @@ module VexiiRiscv (
   reg        [1:0]    LsuPlugin_logic_cbmCsr_senvcfg_cbie;
   reg        [0:0]    LsuPlugin_logic_cbmCsr_senvcfg_cbcfe;
   wire                _zz_CsrAccessPlugin_logic_fsm_readLogic_csrValue_26;
-  wire                when_LsuPlugin_l251;
-  wire                when_LsuPlugin_l252;
+  wire                when_LsuPlugin_l253;
+  wire                when_LsuPlugin_l254;
   wire                execute_lane0_ctrls_0_upIsCancel;
   wire                execute_lane0_ctrls_0_downIsCancel;
   reg                 LsuPlugin_logic_storeBuffer_push_valid;
@@ -11144,10 +11163,10 @@ module VexiiRiscv (
   reg        [3:0]    _zz_LsuPlugin_logic_storeBuffer_slotsFreeFirst_4;
   wire       [3:0]    LsuPlugin_logic_storeBuffer_slotsFreeFirst;
   reg                 LsuPlugin_logic_storeBuffer_holdHart_waitIt;
-  wire                when_LsuPlugin_l379;
+  wire                when_LsuPlugin_l381;
   reg        [3:0]    LsuPlugin_logic_storeBuffer_waitL1_refill;
   reg                 LsuPlugin_logic_storeBuffer_waitL1_valid;
-  wire                when_LsuPlugin_l307;
+  wire                when_LsuPlugin_l309;
   wire                LsuPlugin_logic_storeBuffer_empty;
   wire                LsuPlugin_logic_flusher_wantExit;
   reg                 LsuPlugin_logic_flusher_wantStart;
@@ -11173,7 +11192,7 @@ module VexiiRiscv (
   wire                LsuPlugin_logic_onAddress0_ls_port_fire;
   reg        [3:0]    LsuPlugin_logic_onAddress0_access_waiter_refill;
   reg                 LsuPlugin_logic_onAddress0_access_waiter_valid;
-  wire                when_LsuPlugin_l307_1;
+  wire                when_LsuPlugin_l309_1;
   reg                 LsuPlugin_logic_onAddress0_access_sbWaiter;
   wire                LsuPlugin_logic_onAddress0_access_port_valid;
   wire                LsuPlugin_logic_onAddress0_access_port_ready;
@@ -11236,10 +11255,10 @@ module VexiiRiscv (
   wire                LsuPlugin_logic_onAddress0_sb_port_payload_guest;
   wire       [11:0]   LsuPlugin_logic_onAddress0_sb_port_payload_storeId;
   reg        [7:0]    _zz_execute_ctrl1_down_LsuL1_MASK_lane0;
-  wire                when_LsuPlugin_l596;
-  wire                when_LsuPlugin_l647;
-  wire                when_LsuPlugin_l647_1;
-  wire                when_LsuPlugin_l655;
+  wire                when_LsuPlugin_l598;
+  wire                when_LsuPlugin_l649;
+  wire                when_LsuPlugin_l649_1;
+  wire                when_LsuPlugin_l657;
   wire       [31:0]   LsuPlugin_logic_onPma_cached_cmd_address;
   reg        [1:0]    LsuPlugin_logic_onPma_cached_cmd_op;
   wire                LsuPlugin_logic_onPma_cached_rsp_fault;
@@ -11249,31 +11268,59 @@ module VexiiRiscv (
   reg        [1:0]    LsuPlugin_logic_onPma_io_cmd_op;
   wire                LsuPlugin_logic_onPma_io_rsp_fault;
   wire                LsuPlugin_logic_onPma_io_rsp_io;
-  wire                when_LsuPlugin_l672;
+  wire                when_LsuPlugin_l674;
   wire       [24:0]   _zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0;
   reg                 LsuPlugin_logic_onCtrl_lsuTrap;
   reg        [63:0]   LsuPlugin_logic_onCtrl_writeData;
   wire                LsuPlugin_logic_onCtrl_scMiss;
+  reg                 LsuPlugin_logic_onCtrl_post_push_valid;
+  wire                LsuPlugin_logic_onCtrl_post_push_payload_write;
+  wire       [31:0]   LsuPlugin_logic_onCtrl_post_push_payload_address;
+  wire       [63:0]   LsuPlugin_logic_onCtrl_post_push_payload_data;
+  wire       [1:0]    LsuPlugin_logic_onCtrl_post_push_payload_size;
+  wire       [7:0]    LsuPlugin_logic_onCtrl_post_push_payload_mask;
+  wire                LsuPlugin_logic_onCtrl_post_push_payload_io;
+  wire                LsuPlugin_logic_onCtrl_post_push_payload_fromHart;
+  wire       [15:0]   LsuPlugin_logic_onCtrl_post_push_payload_uopId;
+  reg                 LsuPlugin_logic_onCtrl_post_pushed_valid;
+  reg                 LsuPlugin_logic_onCtrl_post_pushed_payload_write;
+  reg        [31:0]   LsuPlugin_logic_onCtrl_post_pushed_payload_address;
+  reg        [63:0]   LsuPlugin_logic_onCtrl_post_pushed_payload_data;
+  reg        [1:0]    LsuPlugin_logic_onCtrl_post_pushed_payload_size;
+  reg        [7:0]    LsuPlugin_logic_onCtrl_post_pushed_payload_mask;
+  reg                 LsuPlugin_logic_onCtrl_post_pushed_payload_io;
+  reg                 LsuPlugin_logic_onCtrl_post_pushed_payload_fromHart;
+  reg        [15:0]   LsuPlugin_logic_onCtrl_post_pushed_payload_uopId;
+  wire                LsuPlugin_logic_onCtrl_post_sent;
+  reg        [3:0]    LsuPlugin_logic_onCtrl_post_pending;
+  wire                LsuPlugin_logic_onCtrl_post_busy;
+  reg                 LsuPlugin_logic_onCtrl_post_full;
+  wire                LsuPlugin_logic_onCtrl_post_hit;
+  wire                LsuPlugin_logic_onCtrl_post_doIt;
   reg                 LsuPlugin_logic_onCtrl_io_tooEarly;
   reg                 LsuPlugin_logic_onCtrl_io_allowIt;
-  wire                when_LsuPlugin_l701;
+  wire                when_LsuPlugin_l737;
   wire                LsuPlugin_logic_onCtrl_io_doIt;
   reg                 LsuPlugin_logic_onCtrl_io_doItReg;
   reg                 LsuPlugin_logic_onCtrl_io_cmdSent;
   wire                LsuPlugin_logic_bus_cmd_fire;
-  wire                when_LsuPlugin_l705;
-  wire                LsuPlugin_logic_bus_rsp_toStream_valid;
-  wire                LsuPlugin_logic_bus_rsp_toStream_ready;
-  wire                LsuPlugin_logic_bus_rsp_toStream_payload_error;
-  wire       [63:0]   LsuPlugin_logic_bus_rsp_toStream_payload_data;
+  wire                when_LsuPlugin_l741;
+  wire                when_LsuPlugin_l741_1;
+  wire                LsuPlugin_logic_bus_rsp_takeWhen_valid;
+  wire                LsuPlugin_logic_bus_rsp_takeWhen_payload_error;
+  wire       [63:0]   LsuPlugin_logic_bus_rsp_takeWhen_payload_data;
+  wire                LsuPlugin_logic_bus_rsp_takeWhen_toStream_valid;
+  wire                LsuPlugin_logic_bus_rsp_takeWhen_toStream_ready;
+  wire                LsuPlugin_logic_bus_rsp_takeWhen_toStream_payload_error;
+  wire       [63:0]   LsuPlugin_logic_bus_rsp_takeWhen_toStream_payload_data;
   wire                LsuPlugin_logic_onCtrl_io_rsp_valid;
   wire                LsuPlugin_logic_onCtrl_io_rsp_ready;
   wire                LsuPlugin_logic_onCtrl_io_rsp_payload_error;
   wire       [63:0]   LsuPlugin_logic_onCtrl_io_rsp_payload_data;
-  reg                 LsuPlugin_logic_bus_rsp_toStream_rValid;
+  reg                 LsuPlugin_logic_bus_rsp_takeWhen_toStream_rValid;
   wire                LsuPlugin_logic_onCtrl_io_rsp_fire;
-  reg                 LsuPlugin_logic_bus_rsp_toStream_rData_error;
-  reg        [63:0]   LsuPlugin_logic_bus_rsp_toStream_rData_data;
+  reg                 LsuPlugin_logic_bus_rsp_takeWhen_toStream_rData_error;
+  reg        [63:0]   LsuPlugin_logic_bus_rsp_takeWhen_toStream_rData_data;
   wire                LsuPlugin_logic_onCtrl_io_freezeIt;
   wire       [63:0]   LsuPlugin_logic_onCtrl_loadData_input;
   wire       [7:0]    LsuPlugin_logic_onCtrl_loadData_splitted_0;
@@ -11313,12 +11360,12 @@ module VexiiRiscv (
   reg        [31:0]   LsuPlugin_logic_onCtrl_lrsc_address;
   wire                LsuPlugin_logic_onCtrl_lrsc_isSc;
   wire                LsuPlugin_logic_onCtrl_lrsc_addressCheck;
-  wire                when_LsuPlugin_l794;
-  wire                when_LsuPlugin_l796;
+  wire                when_LsuPlugin_l839;
+  wire                when_LsuPlugin_l841;
   reg        [5:0]    LsuPlugin_logic_onCtrl_lrsc_age;
-  wire                when_LsuPlugin_l806;
-  wire                when_LsuPlugin_l813;
-  wire                when_LsuPlugin_l817;
+  wire                when_LsuPlugin_l851;
+  wire                when_LsuPlugin_l858;
+  wire                when_LsuPlugin_l862;
   wire       [5:0]    LsuPlugin_logic_onCtrl_wb_tag;
   wire       [3:0]    LsuPlugin_logic_onCtrl_wb_hits;
   wire                LsuPlugin_logic_onCtrl_wb_hit;
@@ -11330,47 +11377,48 @@ module VexiiRiscv (
   wire                LsuPlugin_logic_onCtrl_wb_selfHazard;
   wire                LsuPlugin_logic_onCtrl_traps_accessFault;
   wire                LsuPlugin_logic_onCtrl_traps_l1Failed;
-  wire                when_LsuPlugin_l866;
+  wire                when_LsuPlugin_l911;
   wire                LsuPlugin_logic_onCtrl_traps_pmaFault;
   wire       [1:0]    switch_Misc_l245_1;
   reg        [1:0]    _zz_LsuPlugin_logic_trapPort_payload_arg;
-  wire                when_LsuPlugin_l923;
-  wire                when_LsuPlugin_l961;
-  wire                when_LsuPlugin_l979;
+  wire                when_LsuPlugin_l968;
+  wire                when_LsuPlugin_l1006;
+  wire                when_LsuPlugin_l1024;
   reg                 LsuPlugin_logic_onCtrl_fenceTrap_enable;
   reg                 LsuPlugin_logic_onCtrl_fenceTrap_doIt;
   reg                 LsuPlugin_logic_onCtrl_fenceTrap_doItReg;
-  wire                when_LsuPlugin_l987;
-  wire                when_LsuPlugin_l989;
-  wire                when_LsuPlugin_l995;
-  wire                when_LsuPlugin_l1029;
+  wire                when_LsuPlugin_l1032;
+  wire                when_LsuPlugin_l1034;
+  wire                when_LsuPlugin_l1040;
+  wire                when_LsuPlugin_l1075;
   reg                 LsuPlugin_logic_onCtrl_cmbTrap_cmbTrigger;
   reg        [3:0]    LsuPlugin_logic_onCtrl_cmbTrap_pendingWritebacks;
   wire                LsuPlugin_logic_onCtrl_cmbTrap_pending;
   wire                LsuPlugin_logic_onCtrl_cmbTrap_valid;
-  wire                when_LsuPlugin_l1040;
-  wire                when_LsuPlugin_l1048;
-  wire                when_LsuPlugin_l1051;
-  wire                LsuPlugin_logic_onCtrl_mmuNeeded;
-  wire                when_LsuPlugin_l1081;
   wire                when_LsuPlugin_l1086;
-  wire                when_LsuPlugin_l1089;
-  wire                when_LsuPlugin_l311;
   wire                when_LsuPlugin_l1094;
-  wire                when_LsuPlugin_l1094_1;
-  wire                when_LsuPlugin_l1094_2;
-  wire                when_LsuPlugin_l1094_3;
-  wire                when_LsuPlugin_l1118;
-  wire                when_LsuPlugin_l311_1;
+  wire                when_LsuPlugin_l1097;
+  wire                when_LsuPlugin_l1101;
+  wire                LsuPlugin_logic_onCtrl_mmuNeeded;
+  wire                when_LsuPlugin_l1130;
+  wire                when_LsuPlugin_l1135;
+  wire                when_LsuPlugin_l1138;
+  wire                when_LsuPlugin_l313;
+  wire                when_LsuPlugin_l1143;
+  wire                when_LsuPlugin_l1143_1;
+  wire                when_LsuPlugin_l1143_2;
+  wire                when_LsuPlugin_l1143_3;
+  wire                when_LsuPlugin_l1167;
+  wire                when_LsuPlugin_l313_1;
   reg        [3:0]    LsuPlugin_logic_onCtrl_hartRegulation_refill;
   reg                 LsuPlugin_logic_onCtrl_hartRegulation_valid;
-  wire                when_LsuPlugin_l307_2;
-  wire                when_LsuPlugin_l1125;
-  wire                when_LsuPlugin_l311_2;
+  wire                when_LsuPlugin_l309_2;
+  wire                when_LsuPlugin_l1174;
+  wire                when_LsuPlugin_l313_2;
   wire                LsuPlugin_logic_onCtrl_commitProbeReq;
   reg                 LsuPlugin_logic_onCtrl_commitProbeToken;
-  wire                when_LsuPlugin_l1150;
-  wire                when_LsuPlugin_l1158;
+  wire                when_LsuPlugin_l1199;
+  wire                when_LsuPlugin_l1207;
   wire                LsuPlugin_logic_onWb_storeFire;
   wire                LsuPlugin_logic_onWb_storeBroadcast;
   wire                when_StageLink_l71_1;
@@ -14662,8 +14710,8 @@ module VexiiRiscv (
   wire                when_TranslatedDBusAccessPlugin_l209;
   reg        [1:0]    LsuPlugin_logic_flusher_stateReg;
   reg        [1:0]    LsuPlugin_logic_flusher_stateNext;
-  wire                when_LsuPlugin_l411;
-  wire                when_LsuPlugin_l419;
+  wire                when_LsuPlugin_l413;
+  wire                when_LsuPlugin_l421;
   reg        [3:0]    TrapPlugin_logic_harts_0_trap_fsm_stateReg;
   reg        [3:0]    TrapPlugin_logic_harts_0_trap_fsm_stateNext;
   wire                when_TrapPlugin_l638;
@@ -15355,6 +15403,12 @@ module VexiiRiscv (
   assign _zz_LsuPlugin_logic_onAddress0_ls_storeId = {11'd0, _zz_LsuPlugin_logic_onAddress0_ls_storeId_1};
   assign _zz_LsuPlugin_logic_onAddress0_flush_port_payload_address = ({6'd0,LsuPlugin_logic_flusher_cmdCounter} <<< 3'd6);
   assign _zz__zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0 = execute_ctrl2_down_early0_SrcPlugin_ADD_SUB_lane0[63 : 39];
+  assign _zz_LsuPlugin_logic_onCtrl_post_hit = execute_ctrl3_down_LsuL1_PHYSICAL_ADDRESS_lane0;
+  assign _zz_LsuPlugin_logic_onCtrl_post_pending = (LsuPlugin_logic_onCtrl_post_pending + _zz_LsuPlugin_logic_onCtrl_post_pending_1);
+  assign _zz_LsuPlugin_logic_onCtrl_post_pending_2 = LsuPlugin_logic_onCtrl_post_sent;
+  assign _zz_LsuPlugin_logic_onCtrl_post_pending_1 = {3'd0, _zz_LsuPlugin_logic_onCtrl_post_pending_2};
+  assign _zz_LsuPlugin_logic_onCtrl_post_pending_4 = (LsuPlugin_logic_bus_rsp_valid && (LsuPlugin_logic_onCtrl_post_pending != 4'b0000));
+  assign _zz_LsuPlugin_logic_onCtrl_post_pending_3 = {3'd0, _zz_LsuPlugin_logic_onCtrl_post_pending_4};
   assign _zz_LsuPlugin_logic_onCtrl_amo_alu_addSub = ($signed(_zz_LsuPlugin_logic_onCtrl_amo_alu_addSub_1) + $signed(_zz_LsuPlugin_logic_onCtrl_amo_alu_addSub_4));
   assign _zz_LsuPlugin_logic_onCtrl_amo_alu_addSub_1 = ($signed(_zz_LsuPlugin_logic_onCtrl_amo_alu_addSub_2) + $signed(_zz_LsuPlugin_logic_onCtrl_amo_alu_addSub_3));
   assign _zz_LsuPlugin_logic_onCtrl_amo_alu_addSub_2 = execute_ctrl3_up_integer_RS2_lane0;
@@ -20602,6 +20656,7 @@ module VexiiRiscv (
   assign _zz_when_ExecuteLanePlugin_l306_1_7 = 1'b0;
   assign _zz_when_ExecuteLanePlugin_l306_1_8 = (1'b1 && early0_BranchPlugin_logic_flushPort_payload_self);
   assign _zz_execute_freeze_valid = ((execute_ctrl3_up_LANE_SEL_lane0 && execute_ctrl3_down_MulPlugin_HIGH_lane0) && (! early0_MulPlugin_logic_writeback_buffer_valid));
+  assign _zz_execute_freeze_valid_1 = (LsuPlugin_logic_onCtrl_post_doIt && LsuPlugin_logic_onCtrl_post_full);
   assign BtbPlugin_logic_ras_mem_stack_spinal_port0 = BtbPlugin_logic_ras_mem_stack[BtbPlugin_logic_ras_ptr_pop_aheadValue];
   always @(posedge clk) begin
     if(_zz_6) begin
@@ -21574,6 +21629,33 @@ module VexiiRiscv (
     .io_output_payload_storeId      (LsuPlugin_logic_onAddress0_arbiter_io_output_payload_storeId[11:0]), //o
     .io_chosen                      (LsuPlugin_logic_onAddress0_arbiter_io_chosen[2:0]                 ), //o
     .io_chosenOH                    (LsuPlugin_logic_onAddress0_arbiter_io_chosenOH[4:0]               )  //o
+  );
+  StreamFifo_1 LsuPlugin_logic_onCtrl_post_queue (
+    .io_push_valid            (LsuPlugin_logic_onCtrl_post_pushed_valid                      ), //i
+    .io_push_ready            (LsuPlugin_logic_onCtrl_post_queue_io_push_ready               ), //o
+    .io_push_payload_write    (LsuPlugin_logic_onCtrl_post_pushed_payload_write              ), //i
+    .io_push_payload_address  (LsuPlugin_logic_onCtrl_post_pushed_payload_address[31:0]      ), //i
+    .io_push_payload_data     (LsuPlugin_logic_onCtrl_post_pushed_payload_data[63:0]         ), //i
+    .io_push_payload_size     (LsuPlugin_logic_onCtrl_post_pushed_payload_size[1:0]          ), //i
+    .io_push_payload_mask     (LsuPlugin_logic_onCtrl_post_pushed_payload_mask[7:0]          ), //i
+    .io_push_payload_io       (LsuPlugin_logic_onCtrl_post_pushed_payload_io                 ), //i
+    .io_push_payload_fromHart (LsuPlugin_logic_onCtrl_post_pushed_payload_fromHart           ), //i
+    .io_push_payload_uopId    (LsuPlugin_logic_onCtrl_post_pushed_payload_uopId[15:0]        ), //i
+    .io_pop_valid             (LsuPlugin_logic_onCtrl_post_queue_io_pop_valid                ), //o
+    .io_pop_ready             (LsuPlugin_logic_bus_cmd_ready                                 ), //i
+    .io_pop_payload_write     (LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_write        ), //o
+    .io_pop_payload_address   (LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_address[31:0]), //o
+    .io_pop_payload_data      (LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_data[63:0]   ), //o
+    .io_pop_payload_size      (LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_size[1:0]    ), //o
+    .io_pop_payload_mask      (LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_mask[7:0]    ), //o
+    .io_pop_payload_io        (LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_io           ), //o
+    .io_pop_payload_fromHart  (LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_fromHart     ), //o
+    .io_pop_payload_uopId     (LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_uopId[15:0]  ), //o
+    .io_flush                 (1'b0                                                          ), //i
+    .io_occupancy             (LsuPlugin_logic_onCtrl_post_queue_io_occupancy[3:0]           ), //o
+    .io_availability          (LsuPlugin_logic_onCtrl_post_queue_io_availability[3:0]        ), //o
+    .clk                      (clk                                                           ), //i
+    .reset                    (reset                                                         )  //i
   );
   StreamArbiter_2 FpuUnpackerPlugin_logic_unpacker_arbiter (
     .io_inputs_0_valid        (FpuUnpackerPlugin_logic_unpacker_arbiter_io_inputs_0_valid             ), //i
@@ -24363,7 +24445,7 @@ module VexiiRiscv (
   assign execute_ctrl3_down_COMMIT_lane0 = execute_ctrl3_COMMIT_lane0_bypass;
   always @(*) begin
     execute_ctrl3_COMMIT_lane0_bypass = execute_ctrl3_up_COMMIT_lane0;
-    if(when_LsuPlugin_l1040) begin
+    if(when_LsuPlugin_l1086) begin
       if(LsuPlugin_logic_onCtrl_lsuTrap) begin
         execute_ctrl3_COMMIT_lane0_bypass = 1'b0;
       end
@@ -24373,7 +24455,7 @@ module VexiiRiscv (
   assign execute_ctrl3_down_TRAP_lane0 = execute_ctrl3_TRAP_lane0_bypass;
   always @(*) begin
     execute_ctrl3_TRAP_lane0_bypass = execute_ctrl3_up_TRAP_lane0;
-    if(when_LsuPlugin_l1040) begin
+    if(when_LsuPlugin_l1086) begin
       if(LsuPlugin_logic_onCtrl_lsuTrap) begin
         execute_ctrl3_TRAP_lane0_bypass = 1'b1;
       end
@@ -24383,7 +24465,7 @@ module VexiiRiscv (
   assign execute_ctrl3_down_LsuL1_SEL_lane0 = execute_ctrl3_LsuL1_SEL_lane0_bypass;
   always @(*) begin
     execute_ctrl3_LsuL1_SEL_lane0_bypass = execute_ctrl3_up_LsuL1_SEL_lane0;
-    if(when_LsuPlugin_l647_1) begin
+    if(when_LsuPlugin_l649_1) begin
       execute_ctrl3_LsuL1_SEL_lane0_bypass = 1'b0;
     end
   end
@@ -24391,7 +24473,7 @@ module VexiiRiscv (
   assign execute_ctrl2_down_LsuL1_SEL_lane0 = execute_ctrl2_LsuL1_SEL_lane0_bypass;
   always @(*) begin
     execute_ctrl2_LsuL1_SEL_lane0_bypass = execute_ctrl2_up_LsuL1_SEL_lane0;
-    if(when_LsuPlugin_l647) begin
+    if(when_LsuPlugin_l649) begin
       execute_ctrl2_LsuL1_SEL_lane0_bypass = 1'b0;
     end
   end
@@ -24399,7 +24481,7 @@ module VexiiRiscv (
   assign execute_ctrl1_down_LsuPlugin_logic_FENCE_lane0 = execute_ctrl1_LsuPlugin_logic_FENCE_lane0_bypass;
   always @(*) begin
     execute_ctrl1_LsuPlugin_logic_FENCE_lane0_bypass = execute_ctrl1_up_LsuPlugin_logic_FENCE_lane0;
-    if(when_LsuPlugin_l596) begin
+    if(when_LsuPlugin_l598) begin
       execute_ctrl1_LsuPlugin_logic_FENCE_lane0_bypass = 1'b0;
     end
   end
@@ -28089,16 +28171,16 @@ module VexiiRiscv (
   assign LsuPlugin_logic_cbmCsr_rawPrivilege = _zz_LsuPlugin_logic_cbmCsr_rawPrivilege;
   always @(*) begin
     LsuPlugin_logic_cbmCsr_invalIntoClean = 1'b0;
-    if(when_LsuPlugin_l251) begin
+    if(when_LsuPlugin_l253) begin
       LsuPlugin_logic_cbmCsr_invalIntoClean = 1'b1;
     end
-    if(when_LsuPlugin_l252) begin
+    if(when_LsuPlugin_l254) begin
       LsuPlugin_logic_cbmCsr_invalIntoClean = 1'b1;
     end
   end
 
-  assign when_LsuPlugin_l251 = ((LsuPlugin_logic_cbmCsr_rawPrivilege != 2'b11) && (LsuPlugin_logic_cbmCsr_menvcfg_cbie == 2'b01));
-  assign when_LsuPlugin_l252 = ((LsuPlugin_logic_cbmCsr_rawPrivilege == 2'b00) && (LsuPlugin_logic_cbmCsr_senvcfg_cbie == 2'b01));
+  assign when_LsuPlugin_l253 = ((LsuPlugin_logic_cbmCsr_rawPrivilege != 2'b11) && (LsuPlugin_logic_cbmCsr_menvcfg_cbie == 2'b01));
+  assign when_LsuPlugin_l254 = ((LsuPlugin_logic_cbmCsr_rawPrivilege == 2'b00) && (LsuPlugin_logic_cbmCsr_senvcfg_cbie == 2'b01));
   assign execute_ctrl0_down_AguPlugin_SIZE_lane0 = _zz_execute_ctrl0_down_AguPlugin_SIZE_lane0[1:0];
   assign LsuPlugin_logic_storeBuffer_ops_full = (((LsuPlugin_logic_storeBuffer_ops_pushPtr ^ LsuPlugin_logic_storeBuffer_ops_freePtr) ^ 6'h20) == 6'h0);
   assign LsuPlugin_logic_storeBuffer_ops_occupancy = (LsuPlugin_logic_storeBuffer_ops_pushPtr - LsuPlugin_logic_storeBuffer_ops_freePtr);
@@ -28130,8 +28212,8 @@ module VexiiRiscv (
   end
 
   assign LsuPlugin_logic_storeBuffer_slotsFreeFirst = _zz_LsuPlugin_logic_storeBuffer_slotsFreeFirst_4;
-  assign when_LsuPlugin_l379 = (LsuPlugin_logic_storeBuffer_slotsFree && (LsuPlugin_logic_storeBuffer_ops_occupancy <= 6'h18));
-  assign when_LsuPlugin_l307 = (|(LsuPlugin_logic_storeBuffer_waitL1_refill & (~ LsuL1_REFILL_BUSY)));
+  assign when_LsuPlugin_l381 = (LsuPlugin_logic_storeBuffer_slotsFree && (LsuPlugin_logic_storeBuffer_ops_occupancy <= 6'h18));
+  assign when_LsuPlugin_l309 = (|(LsuPlugin_logic_storeBuffer_waitL1_refill & (~ LsuL1_REFILL_BUSY)));
   assign LsuPlugin_logic_storeBuffer_empty = (&{(! LsuPlugin_logic_storeBuffer_slots_3_valid),(! LsuPlugin_logic_storeBuffer_slots_2_valid),(! LsuPlugin_logic_storeBuffer_slots_1_valid),(! LsuPlugin_logic_storeBuffer_slots_0_valid)});
   assign LsuPlugin_logic_flusher_wantExit = 1'b0;
   always @(*) begin
@@ -28160,7 +28242,7 @@ module VexiiRiscv (
       LsuPlugin_logic_flusher_CMD : begin
       end
       LsuPlugin_logic_flusher_COMPLETION : begin
-        if(when_LsuPlugin_l419) begin
+        if(when_LsuPlugin_l421) begin
           LsuPlugin_logic_flusher_arbiter_io_output_ready = 1'b1;
         end
       end
@@ -28190,7 +28272,7 @@ module VexiiRiscv (
   assign LsuPlugin_logic_onAddress0_ls_port_payload_op = LsuL1CmdOpcode_LSU;
   assign LsuPlugin_logic_onAddress0_ls_port_fire = (LsuPlugin_logic_onAddress0_ls_port_valid && LsuPlugin_logic_onAddress0_ls_port_ready);
   assign LsuPlugin_logic_onAddress0_ls_port_payload_storeId = LsuPlugin_logic_onAddress0_ls_storeId;
-  assign when_LsuPlugin_l307_1 = (|(LsuPlugin_logic_onAddress0_access_waiter_refill & (~ LsuL1_REFILL_BUSY)));
+  assign when_LsuPlugin_l309_1 = (|(LsuPlugin_logic_onAddress0_access_waiter_refill & (~ LsuL1_REFILL_BUSY)));
   assign _zz_TranslatedDBusAccessPlugin_logic_accessBus_cmd_ready = (! (LsuPlugin_logic_onAddress0_access_waiter_valid || LsuPlugin_logic_onAddress0_access_sbWaiter));
   assign TranslatedDBusAccessPlugin_logic_accessBus_cmd_haltWhen_valid = (TranslatedDBusAccessPlugin_logic_accessBus_cmd_valid && _zz_TranslatedDBusAccessPlugin_logic_accessBus_cmd_ready);
   assign TranslatedDBusAccessPlugin_logic_accessBus_cmd_ready = (TranslatedDBusAccessPlugin_logic_accessBus_cmd_haltWhen_ready && _zz_TranslatedDBusAccessPlugin_logic_accessBus_cmd_ready);
@@ -28292,22 +28374,22 @@ module VexiiRiscv (
   assign execute_ctrl1_down_LsuPlugin_logic_FROM_WB_lane0 = (LsuPlugin_logic_onAddress0_arbiter_io_output_payload_op == LsuL1CmdOpcode_STORE_BUFFER);
   assign execute_ctrl1_down_LsuPlugin_logic_FROM_LSU_lane0 = (LsuPlugin_logic_onAddress0_arbiter_io_output_payload_op == LsuL1CmdOpcode_LSU);
   assign execute_ctrl1_down_LsuPlugin_logic_FROM_PREFETCH_lane0 = (LsuPlugin_logic_onAddress0_arbiter_io_output_payload_op == LsuL1CmdOpcode_PREFETCH);
-  assign when_LsuPlugin_l596 = (! execute_ctrl1_down_LsuPlugin_logic_FROM_LSU_lane0);
+  assign when_LsuPlugin_l598 = (! execute_ctrl1_down_LsuPlugin_logic_FROM_LSU_lane0);
   assign execute_ctrl1_down_LsuPlugin_SB_PTR_lane0 = LsuPlugin_logic_storeBuffer_pop_payload_ptr;
   assign execute_ctrl1_down_LsuPlugin_logic_onAddress0_SB_DATA_lane0 = LsuPlugin_logic_storeBuffer_pop_payload_op_data;
   assign execute_ctrl1_down_LsuPlugin_logic_onAddress0_STORE_BUFFER_EMPTY_lane0 = LsuPlugin_logic_storeBuffer_empty;
   assign execute_ctrl2_down_LsuL1_PHYSICAL_ADDRESS_lane0 = execute_ctrl2_down_LsuPlugin_logic_onAddress0_translationPort_keys_TRANSLATED_lane0;
   assign execute_ctrl2_down_LsuPlugin_logic_onAddress1_LOAD_MMU_lane0 = ((execute_ctrl2_down_AguPlugin_LOAD_lane0 || execute_ctrl2_down_AguPlugin_CLEAN_lane0) || execute_ctrl2_down_AguPlugin_INVALIDATE_lane0);
-  assign when_LsuPlugin_l647 = (execute_ctrl2_down_LsuPlugin_logic_FROM_LSU_lane0 && (! execute_ctrl2_up_LANE_SEL_lane0));
-  assign when_LsuPlugin_l647_1 = (execute_ctrl3_down_LsuPlugin_logic_FROM_LSU_lane0 && (! execute_ctrl3_up_LANE_SEL_lane0));
+  assign when_LsuPlugin_l649 = (execute_ctrl2_down_LsuPlugin_logic_FROM_LSU_lane0 && (! execute_ctrl2_up_LANE_SEL_lane0));
+  assign when_LsuPlugin_l649_1 = (execute_ctrl3_down_LsuPlugin_logic_FROM_LSU_lane0 && (! execute_ctrl3_up_LANE_SEL_lane0));
   always @(*) begin
     execute_ctrl2_down_LsuPlugin_logic_preCtrl_MISS_ALIGNED_lane0 = (|{((execute_ctrl2_down_LsuL1_SIZE_lane0 == 2'b11) && (execute_ctrl2_down_LsuL1_MIXED_ADDRESS_lane0[2 : 0] != 3'b000)),((execute_ctrl2_down_LsuL1_SIZE_lane0 == 2'b10) && (execute_ctrl2_down_LsuL1_MIXED_ADDRESS_lane0[1 : 0] != 2'b00)),((execute_ctrl2_down_LsuL1_SIZE_lane0 == 2'b01) && (execute_ctrl2_down_LsuL1_MIXED_ADDRESS_lane0[0 : 0] != 1'b0))});
-    if(when_LsuPlugin_l655) begin
+    if(when_LsuPlugin_l657) begin
       execute_ctrl2_down_LsuPlugin_logic_preCtrl_MISS_ALIGNED_lane0 = 1'b0;
     end
   end
 
-  assign when_LsuPlugin_l655 = (execute_ctrl2_down_LsuL1_CLEAN_lane0 || execute_ctrl2_down_LsuL1_INVALID_lane0);
+  assign when_LsuPlugin_l657 = (execute_ctrl2_down_LsuL1_CLEAN_lane0 || execute_ctrl2_down_LsuL1_INVALID_lane0);
   assign execute_ctrl2_down_LsuPlugin_logic_preCtrl_IS_AMO_lane0 = (((execute_ctrl2_down_AguPlugin_SEL_lane0 && execute_ctrl2_down_LsuL1_ATOMIC_lane0) && execute_ctrl2_down_LsuL1_STORE_lane0) && execute_ctrl2_down_LsuL1_LOAD_lane0);
   assign LsuPlugin_logic_onPma_cached_cmd_address = execute_ctrl2_down_LsuPlugin_logic_onAddress0_translationPort_keys_TRANSLATED_lane0;
   always @(*) begin
@@ -28326,13 +28408,13 @@ module VexiiRiscv (
   assign execute_ctrl2_down_LsuPlugin_logic_onPma_CACHED_RSP_lane0_io = LsuPlugin_logic_onPma_cached_rsp_io;
   always @(*) begin
     execute_ctrl2_down_LsuPlugin_logic_onPma_IO_RSP_lane0_fault = LsuPlugin_logic_onPma_io_rsp_fault;
-    if(when_LsuPlugin_l672) begin
+    if(when_LsuPlugin_l674) begin
       execute_ctrl2_down_LsuPlugin_logic_onPma_IO_RSP_lane0_fault = 1'b1;
     end
   end
 
   assign execute_ctrl2_down_LsuPlugin_logic_onPma_IO_RSP_lane0_io = LsuPlugin_logic_onPma_io_rsp_io;
-  assign when_LsuPlugin_l672 = (execute_ctrl2_down_LsuL1_ATOMIC_lane0 || execute_ctrl2_down_LsuPlugin_logic_FROM_ACCESS_lane0);
+  assign when_LsuPlugin_l674 = (execute_ctrl2_down_LsuL1_ATOMIC_lane0 || execute_ctrl2_down_LsuPlugin_logic_FROM_ACCESS_lane0);
   assign execute_ctrl2_down_LsuPlugin_logic_onPma_IO_lane0 = (((execute_ctrl2_down_LsuPlugin_logic_onPma_CACHED_RSP_lane0_fault && (! execute_ctrl2_down_LsuPlugin_logic_onPma_IO_RSP_lane0_fault)) && (! execute_ctrl2_down_LsuPlugin_logic_FENCE_lane0)) && (! execute_ctrl2_down_LsuPlugin_logic_FROM_PREFETCH_lane0));
   assign _zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0 = _zz__zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0;
   assign execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0 = (execute_ctrl2_down_LsuPlugin_logic_FROM_LSU_lane0 && (|{(_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0[24] != execute_ctrl2_down_LsuPlugin_logic_onAddress0_translationPort_keys_ADDRESS_EXTENSION_lane0),_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_1,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_3,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_5,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_7,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_9,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_11,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_13,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_15,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_17,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_19,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_21,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_23,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_25,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_27,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_29,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_31,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_33,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_35,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_37,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_39,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_41,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_43,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_45,_zz_execute_ctrl2_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0_47}));
@@ -28345,7 +28427,7 @@ module VexiiRiscv (
     if(LsuPlugin_logic_onCtrl_traps_accessFault) begin
       LsuPlugin_logic_onCtrl_lsuTrap = 1'b1;
     end
-    if(when_LsuPlugin_l866) begin
+    if(when_LsuPlugin_l911) begin
       LsuPlugin_logic_onCtrl_lsuTrap = 1'b1;
     end
     if(execute_ctrl3_down_LsuL1_CBM_REDO_lane0) begin
@@ -28372,13 +28454,13 @@ module VexiiRiscv (
     if(execute_ctrl3_down_LsuPlugin_logic_preCtrl_MISS_ALIGNED_lane0) begin
       LsuPlugin_logic_onCtrl_lsuTrap = 1'b1;
     end
-    if(when_LsuPlugin_l961) begin
+    if(when_LsuPlugin_l1006) begin
       LsuPlugin_logic_onCtrl_lsuTrap = 1'b1;
     end
-    if(when_LsuPlugin_l979) begin
+    if(when_LsuPlugin_l1024) begin
       LsuPlugin_logic_onCtrl_lsuTrap = 1'b0;
     end
-    if(when_LsuPlugin_l989) begin
+    if(when_LsuPlugin_l1034) begin
       LsuPlugin_logic_onCtrl_lsuTrap = 1'b1;
     end
   end
@@ -28394,27 +28476,106 @@ module VexiiRiscv (
     end
   end
 
-  assign when_LsuPlugin_l701 = (((((! LsuPlugin_logic_onCtrl_lsuTrap) && (! execute_lane0_ctrls_3_upIsCancel)) && execute_ctrl3_down_LsuPlugin_logic_FROM_LSU_lane0) && (! execute_ctrl3_down_LsuL1_CLEAN_lane0)) && (! execute_ctrl3_down_LsuL1_INVALID_lane0));
-  assign LsuPlugin_logic_onCtrl_io_doIt = ((execute_ctrl3_up_LANE_SEL_lane0 && execute_ctrl3_down_LsuL1_SEL_lane0) && execute_ctrl3_down_LsuPlugin_logic_onPma_IO_lane0);
+  always @(*) begin
+    LsuPlugin_logic_onCtrl_post_push_valid = 1'b0;
+    if(when_LsuPlugin_l1086) begin
+      if(when_LsuPlugin_l1101) begin
+        LsuPlugin_logic_onCtrl_post_push_valid = 1'b1;
+      end
+    end
+  end
+
+  assign LsuPlugin_logic_onCtrl_post_push_payload_write = 1'b1;
+  assign LsuPlugin_logic_onCtrl_post_push_payload_address = execute_ctrl3_down_LsuL1_PHYSICAL_ADDRESS_lane0;
+  assign LsuPlugin_logic_onCtrl_post_push_payload_data = execute_ctrl3_down_LsuL1_WRITE_DATA_lane0;
+  assign LsuPlugin_logic_onCtrl_post_push_payload_size = execute_ctrl3_down_LsuL1_SIZE_lane0;
+  assign LsuPlugin_logic_onCtrl_post_push_payload_mask = execute_ctrl3_down_LsuL1_MASK_lane0;
+  assign LsuPlugin_logic_onCtrl_post_push_payload_io = 1'b1;
+  assign LsuPlugin_logic_onCtrl_post_push_payload_fromHart = 1'b1;
+  assign LsuPlugin_logic_onCtrl_post_push_payload_uopId = execute_ctrl3_down_Decode_UOP_ID_lane0;
+  assign LsuPlugin_logic_onCtrl_post_sent = (LsuPlugin_logic_onCtrl_post_queue_io_pop_valid && LsuPlugin_logic_bus_cmd_ready);
+  assign LsuPlugin_logic_onCtrl_post_busy = (((LsuPlugin_logic_onCtrl_post_pushed_valid || LsuPlugin_logic_onCtrl_post_queue_io_pop_valid) || (LsuPlugin_logic_onCtrl_post_queue_io_occupancy != 4'b0000)) || (LsuPlugin_logic_onCtrl_post_pending != 4'b0000));
+  assign LsuPlugin_logic_onCtrl_post_hit = (_zz_LsuPlugin_logic_onCtrl_post_hit[31 : 27] == 5'h0c);
+  assign LsuPlugin_logic_onCtrl_post_doIt = (((((((((execute_ctrl3_up_LANE_SEL_lane0 && execute_ctrl3_down_LsuL1_SEL_lane0) && execute_ctrl3_down_LsuPlugin_logic_onPma_IO_lane0) && execute_ctrl3_down_LsuPlugin_logic_FROM_LSU_lane0) && execute_ctrl3_down_LsuL1_STORE_lane0) && (! execute_ctrl3_down_LsuL1_LOAD_lane0)) && (! execute_ctrl3_down_LsuL1_ATOMIC_lane0)) && (! execute_ctrl3_down_LsuL1_CLEAN_lane0)) && (! execute_ctrl3_down_LsuL1_INVALID_lane0)) && LsuPlugin_logic_onCtrl_post_hit);
+  assign when_LsuPlugin_l737 = (((((! LsuPlugin_logic_onCtrl_lsuTrap) && (! execute_lane0_ctrls_3_upIsCancel)) && execute_ctrl3_down_LsuPlugin_logic_FROM_LSU_lane0) && (! execute_ctrl3_down_LsuL1_CLEAN_lane0)) && (! execute_ctrl3_down_LsuL1_INVALID_lane0));
+  assign LsuPlugin_logic_onCtrl_io_doIt = (((execute_ctrl3_up_LANE_SEL_lane0 && execute_ctrl3_down_LsuL1_SEL_lane0) && execute_ctrl3_down_LsuPlugin_logic_onPma_IO_lane0) && (! LsuPlugin_logic_onCtrl_post_doIt));
   assign LsuPlugin_logic_bus_cmd_fire = (LsuPlugin_logic_bus_cmd_valid && LsuPlugin_logic_bus_cmd_ready);
-  assign when_LsuPlugin_l705 = (! execute_freeze_valid);
-  assign LsuPlugin_logic_bus_cmd_valid = (((LsuPlugin_logic_onCtrl_io_doItReg && (! LsuPlugin_logic_onCtrl_io_cmdSent)) && LsuPlugin_logic_onCtrl_io_allowIt) && (! LsuPlugin_logic_onCtrl_io_tooEarly));
-  assign LsuPlugin_logic_bus_cmd_payload_write = execute_ctrl3_down_LsuL1_STORE_lane0;
-  assign LsuPlugin_logic_bus_cmd_payload_address = execute_ctrl3_down_LsuL1_PHYSICAL_ADDRESS_lane0;
-  assign LsuPlugin_logic_bus_cmd_payload_data = execute_ctrl3_down_LsuL1_WRITE_DATA_lane0;
-  assign LsuPlugin_logic_bus_cmd_payload_size = execute_ctrl3_down_LsuL1_SIZE_lane0;
-  assign LsuPlugin_logic_bus_cmd_payload_mask = execute_ctrl3_down_LsuL1_MASK_lane0;
-  assign LsuPlugin_logic_bus_cmd_payload_io = 1'b1;
-  assign LsuPlugin_logic_bus_cmd_payload_fromHart = 1'b1;
-  assign LsuPlugin_logic_bus_cmd_payload_uopId = execute_ctrl3_down_Decode_UOP_ID_lane0;
-  assign LsuPlugin_logic_bus_rsp_toStream_valid = LsuPlugin_logic_bus_rsp_valid;
-  assign LsuPlugin_logic_bus_rsp_toStream_payload_error = LsuPlugin_logic_bus_rsp_payload_error;
-  assign LsuPlugin_logic_bus_rsp_toStream_payload_data = LsuPlugin_logic_bus_rsp_payload_data;
+  assign when_LsuPlugin_l741 = (LsuPlugin_logic_bus_cmd_fire && (! LsuPlugin_logic_onCtrl_post_queue_io_pop_valid));
+  assign when_LsuPlugin_l741_1 = (! execute_freeze_valid);
+  always @(*) begin
+    LsuPlugin_logic_bus_cmd_valid = ((((LsuPlugin_logic_onCtrl_io_doItReg && (! LsuPlugin_logic_onCtrl_io_cmdSent)) && LsuPlugin_logic_onCtrl_io_allowIt) && (! LsuPlugin_logic_onCtrl_io_tooEarly)) && (! LsuPlugin_logic_onCtrl_post_busy));
+    if(LsuPlugin_logic_onCtrl_post_queue_io_pop_valid) begin
+      LsuPlugin_logic_bus_cmd_valid = 1'b1;
+    end
+  end
+
+  always @(*) begin
+    LsuPlugin_logic_bus_cmd_payload_write = execute_ctrl3_down_LsuL1_STORE_lane0;
+    if(LsuPlugin_logic_onCtrl_post_queue_io_pop_valid) begin
+      LsuPlugin_logic_bus_cmd_payload_write = LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_write;
+    end
+  end
+
+  always @(*) begin
+    LsuPlugin_logic_bus_cmd_payload_address = execute_ctrl3_down_LsuL1_PHYSICAL_ADDRESS_lane0;
+    if(LsuPlugin_logic_onCtrl_post_queue_io_pop_valid) begin
+      LsuPlugin_logic_bus_cmd_payload_address = LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_address;
+    end
+  end
+
+  always @(*) begin
+    LsuPlugin_logic_bus_cmd_payload_data = execute_ctrl3_down_LsuL1_WRITE_DATA_lane0;
+    if(LsuPlugin_logic_onCtrl_post_queue_io_pop_valid) begin
+      LsuPlugin_logic_bus_cmd_payload_data = LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_data;
+    end
+  end
+
+  always @(*) begin
+    LsuPlugin_logic_bus_cmd_payload_size = execute_ctrl3_down_LsuL1_SIZE_lane0;
+    if(LsuPlugin_logic_onCtrl_post_queue_io_pop_valid) begin
+      LsuPlugin_logic_bus_cmd_payload_size = LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_size;
+    end
+  end
+
+  always @(*) begin
+    LsuPlugin_logic_bus_cmd_payload_mask = execute_ctrl3_down_LsuL1_MASK_lane0;
+    if(LsuPlugin_logic_onCtrl_post_queue_io_pop_valid) begin
+      LsuPlugin_logic_bus_cmd_payload_mask = LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_mask;
+    end
+  end
+
+  always @(*) begin
+    LsuPlugin_logic_bus_cmd_payload_io = 1'b1;
+    if(LsuPlugin_logic_onCtrl_post_queue_io_pop_valid) begin
+      LsuPlugin_logic_bus_cmd_payload_io = LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_io;
+    end
+  end
+
+  always @(*) begin
+    LsuPlugin_logic_bus_cmd_payload_fromHart = 1'b1;
+    if(LsuPlugin_logic_onCtrl_post_queue_io_pop_valid) begin
+      LsuPlugin_logic_bus_cmd_payload_fromHart = LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_fromHart;
+    end
+  end
+
+  always @(*) begin
+    LsuPlugin_logic_bus_cmd_payload_uopId = execute_ctrl3_down_Decode_UOP_ID_lane0;
+    if(LsuPlugin_logic_onCtrl_post_queue_io_pop_valid) begin
+      LsuPlugin_logic_bus_cmd_payload_uopId = LsuPlugin_logic_onCtrl_post_queue_io_pop_payload_uopId;
+    end
+  end
+
+  assign LsuPlugin_logic_bus_rsp_takeWhen_valid = (LsuPlugin_logic_bus_rsp_valid && (! (LsuPlugin_logic_onCtrl_post_pending != 4'b0000)));
+  assign LsuPlugin_logic_bus_rsp_takeWhen_payload_error = LsuPlugin_logic_bus_rsp_payload_error;
+  assign LsuPlugin_logic_bus_rsp_takeWhen_payload_data = LsuPlugin_logic_bus_rsp_payload_data;
+  assign LsuPlugin_logic_bus_rsp_takeWhen_toStream_valid = LsuPlugin_logic_bus_rsp_takeWhen_valid;
+  assign LsuPlugin_logic_bus_rsp_takeWhen_toStream_payload_error = LsuPlugin_logic_bus_rsp_takeWhen_payload_error;
+  assign LsuPlugin_logic_bus_rsp_takeWhen_toStream_payload_data = LsuPlugin_logic_bus_rsp_takeWhen_payload_data;
   assign LsuPlugin_logic_onCtrl_io_rsp_fire = (LsuPlugin_logic_onCtrl_io_rsp_valid && LsuPlugin_logic_onCtrl_io_rsp_ready);
-  assign LsuPlugin_logic_bus_rsp_toStream_ready = (! LsuPlugin_logic_bus_rsp_toStream_rValid);
-  assign LsuPlugin_logic_onCtrl_io_rsp_valid = LsuPlugin_logic_bus_rsp_toStream_rValid;
-  assign LsuPlugin_logic_onCtrl_io_rsp_payload_error = LsuPlugin_logic_bus_rsp_toStream_rData_error;
-  assign LsuPlugin_logic_onCtrl_io_rsp_payload_data = LsuPlugin_logic_bus_rsp_toStream_rData_data;
+  assign LsuPlugin_logic_bus_rsp_takeWhen_toStream_ready = (! LsuPlugin_logic_bus_rsp_takeWhen_toStream_rValid);
+  assign LsuPlugin_logic_onCtrl_io_rsp_valid = LsuPlugin_logic_bus_rsp_takeWhen_toStream_rValid;
+  assign LsuPlugin_logic_onCtrl_io_rsp_payload_error = LsuPlugin_logic_bus_rsp_takeWhen_toStream_rData_error;
+  assign LsuPlugin_logic_onCtrl_io_rsp_payload_data = LsuPlugin_logic_bus_rsp_takeWhen_toStream_rData_data;
   assign LsuPlugin_logic_onCtrl_io_rsp_ready = (! execute_freeze_valid);
   assign LsuPlugin_logic_onCtrl_io_freezeIt = (LsuPlugin_logic_onCtrl_io_doIt && (LsuPlugin_logic_onCtrl_io_tooEarly || ((! LsuPlugin_logic_onCtrl_io_rsp_valid) && LsuPlugin_logic_onCtrl_io_allowIt)));
   assign LsuPlugin_logic_onCtrl_loadData_input = (LsuPlugin_logic_onCtrl_io_cmdSent ? LsuPlugin_logic_onCtrl_io_rsp_payload_data : execute_ctrl3_down_LsuL1_READ_DATA_lane0);
@@ -28515,7 +28676,7 @@ module VexiiRiscv (
   assign LsuPlugin_logic_onCtrl_amo_freezeIt = ((execute_ctrl3_up_LANE_SEL_lane0 && execute_ctrl3_down_LsuPlugin_logic_preCtrl_IS_AMO_lane0) && (|{LsuPlugin_logic_onCtrl_amo_delay_1,LsuPlugin_logic_onCtrl_amo_delay_0}));
   always @(*) begin
     LsuPlugin_logic_onCtrl_lrsc_capture = 1'b0;
-    if(when_LsuPlugin_l794) begin
+    if(when_LsuPlugin_l839) begin
       if(!execute_ctrl3_down_LsuL1_STORE_lane0) begin
         if(execute_ctrl3_down_LsuL1_ATOMIC_lane0) begin
           LsuPlugin_logic_onCtrl_lrsc_capture = 1'b1;
@@ -28526,14 +28687,14 @@ module VexiiRiscv (
 
   assign LsuPlugin_logic_onCtrl_lrsc_isSc = ((execute_ctrl3_down_LsuL1_ATOMIC_lane0 && execute_ctrl3_down_LsuL1_STORE_lane0) && (! execute_ctrl3_down_LsuL1_LOAD_lane0));
   assign LsuPlugin_logic_onCtrl_lrsc_addressCheck = (LsuPlugin_logic_onCtrl_lrsc_address == execute_ctrl3_down_LsuL1_PHYSICAL_ADDRESS_lane0);
-  assign when_LsuPlugin_l794 = ((((((! execute_freeze_valid) && execute_ctrl3_up_LANE_SEL_lane0) && execute_ctrl3_down_LsuPlugin_logic_FROM_LSU_lane0) && execute_ctrl3_down_LsuL1_SEL_lane0) && (! LsuPlugin_logic_onCtrl_lsuTrap)) && (! execute_ctrl3_down_LsuPlugin_logic_onPma_IO_lane0));
-  assign when_LsuPlugin_l796 = (LsuPlugin_logic_onCtrl_lrsc_isSc || LsuPlugin_logic_onCtrl_lrsc_addressCheck);
+  assign when_LsuPlugin_l839 = ((((((! execute_freeze_valid) && execute_ctrl3_up_LANE_SEL_lane0) && execute_ctrl3_down_LsuPlugin_logic_FROM_LSU_lane0) && execute_ctrl3_down_LsuL1_SEL_lane0) && (! LsuPlugin_logic_onCtrl_lsuTrap)) && (! execute_ctrl3_down_LsuPlugin_logic_onPma_IO_lane0));
+  assign when_LsuPlugin_l841 = (LsuPlugin_logic_onCtrl_lrsc_isSc || LsuPlugin_logic_onCtrl_lrsc_addressCheck);
   assign LsuPlugin_logic_onCtrl_scMiss = ((! LsuPlugin_logic_onCtrl_lrsc_reserved) || (! LsuPlugin_logic_onCtrl_lrsc_addressCheck));
   assign LsuL1_lockPort_valid = LsuPlugin_logic_onCtrl_lrsc_reserved;
   assign LsuL1_lockPort_address = LsuPlugin_logic_onCtrl_lrsc_address;
-  assign when_LsuPlugin_l806 = ((! LsuPlugin_logic_onCtrl_lrsc_age[5]) && (! execute_freeze_valid));
-  assign when_LsuPlugin_l813 = ((LsuPlugin_logic_onCtrl_lrsc_age[5] || LsuPlugin_logic_onCtrl_io_cmdSent) || LsuL1Plugin_logic_slotsFreezeHazard);
-  assign when_LsuPlugin_l817 = (LsuPlugin_logic_onCtrl_lrsc_capture && (LsuPlugin_logic_onCtrl_lrsc_reserved || (6'h08 <= LsuPlugin_logic_onCtrl_lrsc_age)));
+  assign when_LsuPlugin_l851 = ((! LsuPlugin_logic_onCtrl_lrsc_age[5]) && (! execute_freeze_valid));
+  assign when_LsuPlugin_l858 = ((LsuPlugin_logic_onCtrl_lrsc_age[5] || LsuPlugin_logic_onCtrl_io_cmdSent) || LsuL1Plugin_logic_slotsFreezeHazard);
+  assign when_LsuPlugin_l862 = (LsuPlugin_logic_onCtrl_lrsc_capture && (LsuPlugin_logic_onCtrl_lrsc_reserved || (6'h08 <= LsuPlugin_logic_onCtrl_lrsc_age)));
   assign LsuPlugin_logic_onCtrl_wb_tag = execute_ctrl3_down_LsuL1_PHYSICAL_ADDRESS_lane0[11 : 6];
   assign LsuPlugin_logic_onCtrl_wb_hits = {(LsuPlugin_logic_storeBuffer_slots_3_valid && (LsuPlugin_logic_storeBuffer_slots_3_tag == LsuPlugin_logic_onCtrl_wb_tag)),(LsuPlugin_logic_storeBuffer_slots_2_valid && (LsuPlugin_logic_storeBuffer_slots_2_tag == LsuPlugin_logic_onCtrl_wb_tag)),(LsuPlugin_logic_storeBuffer_slots_1_valid && (LsuPlugin_logic_storeBuffer_slots_1_tag == LsuPlugin_logic_onCtrl_wb_tag)),(LsuPlugin_logic_storeBuffer_slots_0_valid && (LsuPlugin_logic_storeBuffer_slots_0_tag == LsuPlugin_logic_onCtrl_wb_tag))};
   assign LsuPlugin_logic_onCtrl_wb_hit = (|LsuPlugin_logic_onCtrl_wb_hits);
@@ -28545,7 +28706,7 @@ module VexiiRiscv (
   assign LsuPlugin_logic_onCtrl_wb_selfHazard = (execute_ctrl3_down_LsuPlugin_logic_FROM_WB_lane0 && (execute_ctrl3_down_LsuPlugin_SB_PTR_lane0 != LsuPlugin_logic_storeBuffer_ops_freePtr));
   always @(*) begin
     LsuPlugin_logic_flushPort_valid = 1'b0;
-    if(when_LsuPlugin_l1040) begin
+    if(when_LsuPlugin_l1086) begin
       if(LsuPlugin_logic_onCtrl_lsuTrap) begin
         LsuPlugin_logic_flushPort_valid = 1'b1;
       end
@@ -28556,7 +28717,7 @@ module VexiiRiscv (
   assign LsuPlugin_logic_flushPort_payload_self = 1'b0;
   always @(*) begin
     LsuPlugin_logic_trapPort_valid = 1'b0;
-    if(when_LsuPlugin_l1040) begin
+    if(when_LsuPlugin_l1086) begin
       if(LsuPlugin_logic_onCtrl_lsuTrap) begin
         LsuPlugin_logic_trapPort_valid = 1'b1;
       end
@@ -28568,7 +28729,7 @@ module VexiiRiscv (
     if(execute_ctrl3_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0) begin
       LsuPlugin_logic_trapPort_payload_tval[39] = (! execute_ctrl3_down_LsuL1_MIXED_ADDRESS_lane0[38]);
     end
-    if(when_LsuPlugin_l961) begin
+    if(when_LsuPlugin_l1006) begin
       LsuPlugin_logic_trapPort_payload_tval = 40'h0;
     end
   end
@@ -28579,7 +28740,7 @@ module VexiiRiscv (
     if(LsuPlugin_logic_onCtrl_traps_accessFault) begin
       LsuPlugin_logic_trapPort_payload_exception = 1'b1;
     end
-    if(when_LsuPlugin_l866) begin
+    if(when_LsuPlugin_l911) begin
       LsuPlugin_logic_trapPort_payload_exception = 1'b0;
     end
     if(execute_ctrl3_down_LsuL1_CBM_REDO_lane0) begin
@@ -28606,10 +28767,10 @@ module VexiiRiscv (
     if(execute_ctrl3_down_LsuPlugin_logic_preCtrl_MISS_ALIGNED_lane0) begin
       LsuPlugin_logic_trapPort_payload_exception = 1'b1;
     end
-    if(when_LsuPlugin_l961) begin
+    if(when_LsuPlugin_l1006) begin
       LsuPlugin_logic_trapPort_payload_exception = 1'b0;
     end
-    if(when_LsuPlugin_l989) begin
+    if(when_LsuPlugin_l1034) begin
       LsuPlugin_logic_trapPort_payload_exception = 1'b0;
     end
   end
@@ -28622,7 +28783,7 @@ module VexiiRiscv (
         LsuPlugin_logic_trapPort_payload_code[1] = 1'b1;
       end
     end
-    if(when_LsuPlugin_l866) begin
+    if(when_LsuPlugin_l911) begin
       LsuPlugin_logic_trapPort_payload_code = 5'h04;
     end
     if(execute_ctrl3_down_LsuL1_CBM_REDO_lane0) begin
@@ -28657,17 +28818,17 @@ module VexiiRiscv (
       if(execute_ctrl3_down_AguPlugin_STORE_lane0) begin
         LsuPlugin_logic_trapPort_payload_code[1] = 1'b1;
       end
-      if(when_LsuPlugin_l923) begin
+      if(when_LsuPlugin_l968) begin
         LsuPlugin_logic_trapPort_payload_code[3] = 1'b1;
       end
     end
     if(execute_ctrl3_down_LsuPlugin_logic_preCtrl_MISS_ALIGNED_lane0) begin
       LsuPlugin_logic_trapPort_payload_code = {2'd0, _zz_LsuPlugin_logic_trapPort_payload_code};
     end
-    if(when_LsuPlugin_l961) begin
+    if(when_LsuPlugin_l1006) begin
       LsuPlugin_logic_trapPort_payload_code = 5'h03;
     end
-    if(when_LsuPlugin_l989) begin
+    if(when_LsuPlugin_l1034) begin
       LsuPlugin_logic_trapPort_payload_code = 5'h04;
     end
   end
@@ -28681,7 +28842,7 @@ module VexiiRiscv (
 
   assign LsuPlugin_logic_onCtrl_traps_accessFault = ((execute_ctrl3_down_LsuPlugin_logic_onPma_CACHED_RSP_lane0_fault ? (LsuPlugin_logic_onCtrl_io_rsp_valid && LsuPlugin_logic_onCtrl_io_rsp_payload_error) : execute_ctrl3_down_LsuL1_FAULT_lane0) || execute_ctrl3_down_LsuPlugin_logic_pmpPort_ACCESS_FAULT_lane0);
   assign LsuPlugin_logic_onCtrl_traps_l1Failed = (execute_ctrl3_down_LsuL1_SEL_lane0 && ((! execute_ctrl3_down_LsuPlugin_logic_onPma_CACHED_RSP_lane0_fault) && (execute_ctrl3_down_LsuL1_HAZARD_lane0 || ((execute_ctrl3_down_LsuL1_MISS_lane0 || execute_ctrl3_down_LsuL1_MISS_UNIQUE_lane0) && ((execute_ctrl3_down_LsuL1_LOAD_lane0 || execute_ctrl3_down_LsuL1_EXECUTE_lane0) || execute_ctrl3_down_LsuL1_STORE_lane0)))));
-  assign when_LsuPlugin_l866 = ((LsuPlugin_logic_onCtrl_traps_l1Failed || LsuPlugin_logic_onCtrl_wb_hit) && (! LsuPlugin_logic_onCtrl_wb_allowed));
+  assign when_LsuPlugin_l911 = ((LsuPlugin_logic_onCtrl_traps_l1Failed || LsuPlugin_logic_onCtrl_wb_hit) && (! LsuPlugin_logic_onCtrl_wb_allowed));
   assign LsuPlugin_logic_onCtrl_traps_pmaFault = (execute_ctrl3_down_LsuPlugin_logic_onPma_CACHED_RSP_lane0_fault && execute_ctrl3_down_LsuPlugin_logic_onPma_IO_RSP_lane0_fault);
   assign switch_Misc_l245_1 = {execute_ctrl3_down_LsuL1_EXECUTE_lane0,execute_ctrl3_down_LsuL1_STORE_lane0};
   always @(*) begin
@@ -28698,13 +28859,13 @@ module VexiiRiscv (
     endcase
   end
 
-  assign when_LsuPlugin_l923 = (! execute_ctrl3_down_LsuPlugin_logic_onAddress0_translationPort_keys_BYPASS_TRANSLATION_lane0);
-  assign when_LsuPlugin_l961 = (execute_ctrl3_down_LsuPlugin_logic_onTrigger_HIT_lane0 && (! execute_ctrl3_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0));
+  assign when_LsuPlugin_l968 = (! execute_ctrl3_down_LsuPlugin_logic_onAddress0_translationPort_keys_BYPASS_TRANSLATION_lane0);
+  assign when_LsuPlugin_l1006 = (execute_ctrl3_down_LsuPlugin_logic_onTrigger_HIT_lane0 && (! execute_ctrl3_down_LsuPlugin_logic_onPma_FROM_LSU_MSB_FAILED_lane0));
   always @(*) begin
     LsuPlugin_logic_storeBuffer_push_valid = 1'b0;
-    if(when_LsuPlugin_l1040) begin
+    if(when_LsuPlugin_l1086) begin
       if(!LsuPlugin_logic_onCtrl_lsuTrap) begin
-        if(when_LsuPlugin_l1048) begin
+        if(when_LsuPlugin_l1094) begin
           LsuPlugin_logic_storeBuffer_push_valid = 1'b1;
         end
       end
@@ -28717,10 +28878,13 @@ module VexiiRiscv (
   assign LsuPlugin_logic_storeBuffer_push_payload_op_data = execute_ctrl3_down_LsuL1_WRITE_DATA_lane0;
   assign LsuPlugin_logic_storeBuffer_push_payload_op_size = execute_ctrl3_down_LsuL1_SIZE_lane0;
   assign LsuPlugin_logic_storeBuffer_push_payload_op_storeId = execute_ctrl3_down_Decode_STORE_ID_lane0;
-  assign when_LsuPlugin_l979 = (execute_ctrl3_down_LsuPlugin_logic_FENCE_lane0 || execute_ctrl3_down_LsuPlugin_logic_FROM_PREFETCH_lane0);
+  assign when_LsuPlugin_l1024 = (execute_ctrl3_down_LsuPlugin_logic_FENCE_lane0 || execute_ctrl3_down_LsuPlugin_logic_FROM_PREFETCH_lane0);
   always @(*) begin
     LsuPlugin_logic_onCtrl_fenceTrap_enable = 1'b0;
-    if(when_LsuPlugin_l995) begin
+    if(when_LsuPlugin_l1040) begin
+      LsuPlugin_logic_onCtrl_fenceTrap_enable = 1'b1;
+    end
+    if(LsuPlugin_logic_onCtrl_post_busy) begin
       LsuPlugin_logic_onCtrl_fenceTrap_enable = 1'b1;
     end
   end
@@ -28732,26 +28896,27 @@ module VexiiRiscv (
     end
   end
 
-  assign when_LsuPlugin_l987 = (! execute_freeze_valid);
-  assign when_LsuPlugin_l989 = (LsuPlugin_logic_onCtrl_fenceTrap_doIt || LsuPlugin_logic_onCtrl_fenceTrap_doItReg);
-  assign when_LsuPlugin_l995 = ((! LsuPlugin_logic_storeBuffer_empty) || (! execute_ctrl3_down_LsuPlugin_logic_onAddress0_STORE_BUFFER_EMPTY_lane0));
-  assign when_LsuPlugin_l1029 = (! execute_freeze_valid);
+  assign when_LsuPlugin_l1032 = (! execute_freeze_valid);
+  assign when_LsuPlugin_l1034 = (LsuPlugin_logic_onCtrl_fenceTrap_doIt || LsuPlugin_logic_onCtrl_fenceTrap_doItReg);
+  assign when_LsuPlugin_l1040 = ((! LsuPlugin_logic_storeBuffer_empty) || (! execute_ctrl3_down_LsuPlugin_logic_onAddress0_STORE_BUFFER_EMPTY_lane0));
+  assign when_LsuPlugin_l1075 = (! execute_freeze_valid);
   assign LsuPlugin_logic_onCtrl_cmbTrap_pending = (LsuPlugin_logic_onCtrl_cmbTrap_cmbTrigger || (|LsuPlugin_logic_onCtrl_cmbTrap_pendingWritebacks));
   assign LsuPlugin_logic_onCtrl_cmbTrap_valid = ((((execute_ctrl3_down_LsuL1_ATOMIC_lane0 || execute_ctrl3_down_LsuPlugin_logic_FENCE_lane0) || execute_ctrl3_down_LsuL1_LOAD_lane0) || execute_ctrl3_down_LsuL1_EXECUTE_lane0) && LsuPlugin_logic_onCtrl_cmbTrap_pending);
-  assign when_LsuPlugin_l1040 = (execute_ctrl3_up_LANE_SEL_lane0 && execute_ctrl3_down_AguPlugin_SEL_lane0);
-  assign when_LsuPlugin_l1048 = (((LsuPlugin_logic_onCtrl_traps_l1Failed || LsuPlugin_logic_onCtrl_wb_hit) && LsuPlugin_logic_onCtrl_wb_allowed) && ((execute_ctrl3_down_LANE_SEL_lane0 && execute_ctrl3_down_isReady) && (! execute_lane0_ctrls_3_downIsCancel)));
-  assign when_LsuPlugin_l1051 = (LsuPlugin_logic_onCtrl_wb_compatibleOp && (! LsuPlugin_logic_onCtrl_wb_notFull));
+  assign when_LsuPlugin_l1086 = (execute_ctrl3_up_LANE_SEL_lane0 && execute_ctrl3_down_AguPlugin_SEL_lane0);
+  assign when_LsuPlugin_l1094 = (((LsuPlugin_logic_onCtrl_traps_l1Failed || LsuPlugin_logic_onCtrl_wb_hit) && LsuPlugin_logic_onCtrl_wb_allowed) && ((execute_ctrl3_down_LANE_SEL_lane0 && execute_ctrl3_down_isReady) && (! execute_lane0_ctrls_3_downIsCancel)));
+  assign when_LsuPlugin_l1097 = (LsuPlugin_logic_onCtrl_wb_compatibleOp && (! LsuPlugin_logic_onCtrl_wb_notFull));
+  assign when_LsuPlugin_l1101 = (((! LsuPlugin_logic_onCtrl_lsuTrap) && LsuPlugin_logic_onCtrl_post_doIt) && ((execute_ctrl3_down_LANE_SEL_lane0 && execute_ctrl3_down_isReady) && (! execute_lane0_ctrls_3_downIsCancel)));
   assign LsuPlugin_logic_onCtrl_mmuNeeded = (execute_ctrl3_down_LsuPlugin_logic_FROM_LSU_lane0 || execute_ctrl3_down_LsuPlugin_logic_FROM_PREFETCH_lane0);
   assign execute_ctrl3_down_LsuL1_ABORD_lane0 = (|{(LsuPlugin_logic_onCtrl_wb_loadHazard || LsuPlugin_logic_onCtrl_wb_selfHazard),(_zz_execute_ctrl3_down_LsuL1_ABORD_lane0 && LsuPlugin_logic_onCtrl_wb_hit),(execute_ctrl3_down_LsuPlugin_logic_FROM_LSU_lane0 && _zz_execute_ctrl3_down_LsuL1_ABORD_lane0_1),(LsuPlugin_logic_onCtrl_mmuNeeded && _zz_execute_ctrl3_down_LsuL1_ABORD_lane0_2),(execute_ctrl3_down_LsuPlugin_logic_FROM_LSU_lane0 && _zz_execute_ctrl3_down_LsuL1_ABORD_lane0_3),(_zz_execute_ctrl3_down_LsuL1_ABORD_lane0_4 && execute_ctrl3_down_LsuPlugin_logic_onPma_CACHED_RSP_lane0_fault),execute_ctrl3_down_LsuL1_FLUSH_HAZARD_lane0,execute_ctrl3_down_LsuL1_HAZARD_lane0});
   assign execute_ctrl3_down_LsuL1_SKIP_WRITE_lane0 = (|{(LsuPlugin_logic_onCtrl_wb_selfHazard || ((! execute_ctrl3_down_LsuPlugin_logic_FROM_WB_lane0) && LsuPlugin_logic_onCtrl_wb_hit)),((execute_ctrl3_down_LsuL1_ATOMIC_lane0 && _zz_execute_ctrl3_down_LsuL1_SKIP_WRITE_lane0) && LsuPlugin_logic_onCtrl_scMiss),execute_ctrl3_down_LsuPlugin_logic_FROM_PREFETCH_lane0,(execute_ctrl3_down_LsuPlugin_logic_FROM_LSU_lane0 && (execute_ctrl3_down_LsuPlugin_logic_onTrigger_HIT_lane0 || execute_ctrl3_down_LsuPlugin_logic_pmpPort_ACCESS_FAULT_lane0)),execute_ctrl3_down_LsuPlugin_logic_preCtrl_MISS_ALIGNED_lane0,execute_ctrl3_down_LsuL1_FAULT_lane0,(execute_ctrl3_down_LsuL1_MISS_lane0 || execute_ctrl3_down_LsuL1_MISS_UNIQUE_lane0)});
-  assign when_LsuPlugin_l1081 = ((execute_ctrl3_down_LsuL1_SEL_lane0 && execute_ctrl3_down_LsuL1_FLUSH_lane0) && ((execute_ctrl3_down_LsuL1_FLUSH_HIT_lane0 || execute_ctrl3_down_LsuL1_HAZARD_lane0) || execute_ctrl3_down_LsuL1_FLUSH_HAZARD_lane0));
-  assign when_LsuPlugin_l1086 = (((execute_ctrl3_down_LsuL1_SEL_lane0 && execute_ctrl3_down_LsuPlugin_logic_FROM_WB_lane0) && (! execute_freeze_valid)) && (! LsuPlugin_logic_onCtrl_wb_selfHazard));
-  assign when_LsuPlugin_l1089 = (! execute_ctrl3_down_LsuL1_HAZARD_lane0);
-  assign when_LsuPlugin_l311 = (|execute_ctrl3_down_LsuL1_WAIT_REFILL_lane0);
-  assign when_LsuPlugin_l1094 = (LsuPlugin_logic_storeBuffer_slots_0_ptr == LsuPlugin_logic_storeBuffer_ops_freePtr);
-  assign when_LsuPlugin_l1094_1 = (LsuPlugin_logic_storeBuffer_slots_1_ptr == LsuPlugin_logic_storeBuffer_ops_freePtr);
-  assign when_LsuPlugin_l1094_2 = (LsuPlugin_logic_storeBuffer_slots_2_ptr == LsuPlugin_logic_storeBuffer_ops_freePtr);
-  assign when_LsuPlugin_l1094_3 = (LsuPlugin_logic_storeBuffer_slots_3_ptr == LsuPlugin_logic_storeBuffer_ops_freePtr);
+  assign when_LsuPlugin_l1130 = ((execute_ctrl3_down_LsuL1_SEL_lane0 && execute_ctrl3_down_LsuL1_FLUSH_lane0) && ((execute_ctrl3_down_LsuL1_FLUSH_HIT_lane0 || execute_ctrl3_down_LsuL1_HAZARD_lane0) || execute_ctrl3_down_LsuL1_FLUSH_HAZARD_lane0));
+  assign when_LsuPlugin_l1135 = (((execute_ctrl3_down_LsuL1_SEL_lane0 && execute_ctrl3_down_LsuPlugin_logic_FROM_WB_lane0) && (! execute_freeze_valid)) && (! LsuPlugin_logic_onCtrl_wb_selfHazard));
+  assign when_LsuPlugin_l1138 = (! execute_ctrl3_down_LsuL1_HAZARD_lane0);
+  assign when_LsuPlugin_l313 = (|execute_ctrl3_down_LsuL1_WAIT_REFILL_lane0);
+  assign when_LsuPlugin_l1143 = (LsuPlugin_logic_storeBuffer_slots_0_ptr == LsuPlugin_logic_storeBuffer_ops_freePtr);
+  assign when_LsuPlugin_l1143_1 = (LsuPlugin_logic_storeBuffer_slots_1_ptr == LsuPlugin_logic_storeBuffer_ops_freePtr);
+  assign when_LsuPlugin_l1143_2 = (LsuPlugin_logic_storeBuffer_slots_2_ptr == LsuPlugin_logic_storeBuffer_ops_freePtr);
+  assign when_LsuPlugin_l1143_3 = (LsuPlugin_logic_storeBuffer_slots_3_ptr == LsuPlugin_logic_storeBuffer_ops_freePtr);
   assign TranslatedDBusAccessPlugin_logic_accessBus_rsp_valid = ((execute_ctrl3_down_LsuL1_SEL_lane0 && execute_ctrl3_down_LsuPlugin_logic_FROM_ACCESS_lane0) && (! execute_freeze_valid));
   assign TranslatedDBusAccessPlugin_logic_accessBus_rsp_payload_data = execute_ctrl3_down_LsuPlugin_logic_onCtrl_loadData_RESULT_lane0;
   always @(*) begin
@@ -28772,11 +28937,11 @@ module VexiiRiscv (
   end
 
   assign TranslatedDBusAccessPlugin_logic_accessBus_rsp_payload_waitAny = 1'b0;
-  assign when_LsuPlugin_l1118 = (TranslatedDBusAccessPlugin_logic_accessBus_rsp_valid && TranslatedDBusAccessPlugin_logic_accessBus_rsp_payload_redo);
-  assign when_LsuPlugin_l311_1 = (|execute_ctrl3_down_LsuL1_WAIT_REFILL_lane0);
-  assign when_LsuPlugin_l307_2 = (|(LsuPlugin_logic_onCtrl_hartRegulation_refill & (~ LsuL1_REFILL_BUSY)));
-  assign when_LsuPlugin_l1125 = ((((((execute_ctrl3_up_LANE_SEL_lane0 && execute_ctrl3_down_AguPlugin_SEL_lane0) && (! execute_ctrl3_down_LsuPlugin_logic_FROM_PREFETCH_lane0)) && (! execute_ctrl3_down_LsuPlugin_logic_onPma_IO_lane0)) && (! execute_ctrl3_down_LsuPlugin_logic_FENCE_lane0)) && (execute_ctrl3_down_LsuL1_LOAD_lane0 || execute_ctrl3_down_LsuL1_EXECUTE_lane0)) && ((execute_ctrl3_down_LsuL1_HAZARD_lane0 || execute_ctrl3_down_LsuL1_MISS_lane0) || execute_ctrl3_down_LsuL1_MISS_UNIQUE_lane0));
-  assign when_LsuPlugin_l311_2 = (|execute_ctrl3_down_LsuL1_WAIT_REFILL_lane0);
+  assign when_LsuPlugin_l1167 = (TranslatedDBusAccessPlugin_logic_accessBus_rsp_valid && TranslatedDBusAccessPlugin_logic_accessBus_rsp_payload_redo);
+  assign when_LsuPlugin_l313_1 = (|execute_ctrl3_down_LsuL1_WAIT_REFILL_lane0);
+  assign when_LsuPlugin_l309_2 = (|(LsuPlugin_logic_onCtrl_hartRegulation_refill & (~ LsuL1_REFILL_BUSY)));
+  assign when_LsuPlugin_l1174 = ((((((execute_ctrl3_up_LANE_SEL_lane0 && execute_ctrl3_down_AguPlugin_SEL_lane0) && (! execute_ctrl3_down_LsuPlugin_logic_FROM_PREFETCH_lane0)) && (! execute_ctrl3_down_LsuPlugin_logic_onPma_IO_lane0)) && (! execute_ctrl3_down_LsuPlugin_logic_FENCE_lane0)) && (execute_ctrl3_down_LsuL1_LOAD_lane0 || execute_ctrl3_down_LsuL1_EXECUTE_lane0)) && ((execute_ctrl3_down_LsuL1_HAZARD_lane0 || execute_ctrl3_down_LsuL1_MISS_lane0) || execute_ctrl3_down_LsuL1_MISS_UNIQUE_lane0));
+  assign when_LsuPlugin_l313_2 = (|execute_ctrl3_down_LsuL1_WAIT_REFILL_lane0);
   assign LsuPlugin_logic_onCtrl_commitProbeReq = ((((((((((execute_ctrl3_down_LANE_SEL_lane0 && execute_ctrl3_down_isReady) && (! execute_lane0_ctrls_3_downIsCancel)) && execute_ctrl3_down_AguPlugin_SEL_lane0) && execute_ctrl3_down_LsuPlugin_logic_FROM_LSU_lane0) && ((execute_ctrl3_down_LsuL1_LOAD_lane0 || execute_ctrl3_down_LsuL1_EXECUTE_lane0) || execute_ctrl3_down_LsuL1_STORE_lane0)) && (! execute_ctrl3_down_LsuL1_PREFETCH_lane0)) && (! execute_ctrl3_down_LsuL1_ATOMIC_lane0)) && (! execute_ctrl3_down_LsuL1_FLUSH_lane0)) && (! execute_ctrl3_down_LsuL1_CLEAN_lane0)) && (! execute_ctrl3_down_LsuL1_INVALID_lane0));
   assign LsuPlugin_logic_commitProbe_valid = (LsuPlugin_logic_onCtrl_commitProbeReq && (! LsuPlugin_logic_onCtrl_commitProbeToken));
   assign LsuPlugin_logic_commitProbe_payload_address = execute_ctrl3_down_LsuL1_MIXED_ADDRESS_lane0;
@@ -28790,22 +28955,22 @@ module VexiiRiscv (
   assign LsuPlugin_logic_iwb_valid = (execute_ctrl3_down_AguPlugin_SEL_lane0 && (! execute_ctrl3_down_AguPlugin_FLOAT_lane0));
   always @(*) begin
     LsuPlugin_logic_iwb_payload = execute_ctrl3_down_LsuPlugin_logic_onCtrl_loadData_RESULT_lane0;
-    if(when_LsuPlugin_l1150) begin
+    if(when_LsuPlugin_l1199) begin
       LsuPlugin_logic_iwb_payload[0] = execute_ctrl3_down_LsuPlugin_logic_onCtrl_SC_MISS_lane0;
       LsuPlugin_logic_iwb_payload[7 : 1] = 7'h0;
     end
   end
 
-  assign when_LsuPlugin_l1150 = (execute_ctrl3_down_LsuL1_ATOMIC_lane0 && (! (execute_ctrl3_down_LsuL1_LOAD_lane0 || execute_ctrl3_down_LsuL1_EXECUTE_lane0)));
+  assign when_LsuPlugin_l1199 = (execute_ctrl3_down_LsuL1_ATOMIC_lane0 && (! (execute_ctrl3_down_LsuL1_LOAD_lane0 || execute_ctrl3_down_LsuL1_EXECUTE_lane0)));
   assign LsuPlugin_logic_fpwb_valid = (execute_ctrl3_down_AguPlugin_SEL_lane0 && execute_ctrl3_down_AguPlugin_FLOAT_lane0);
   always @(*) begin
     LsuPlugin_logic_fpwb_payload = execute_ctrl3_down_LsuPlugin_logic_onCtrl_loadData_RESULT_lane0;
-    if(when_LsuPlugin_l1158) begin
+    if(when_LsuPlugin_l1207) begin
       LsuPlugin_logic_fpwb_payload[63 : 32] = 32'hffffffff;
     end
   end
 
-  assign when_LsuPlugin_l1158 = (execute_ctrl3_down_AguPlugin_SIZE_lane0 == 2'b10);
+  assign when_LsuPlugin_l1207 = (execute_ctrl3_down_AguPlugin_SIZE_lane0 == 2'b10);
   assign LsuPlugin_logic_onWb_storeFire = ((((((execute_ctrl3_down_LANE_SEL_lane0 && execute_ctrl3_down_isReady) && (! execute_lane0_ctrls_3_downIsCancel)) && execute_ctrl3_down_AguPlugin_SEL_lane0) && execute_ctrl3_down_LsuL1_STORE_lane0) && (! execute_ctrl3_down_LsuPlugin_logic_onPma_IO_lane0)) && (! execute_ctrl3_down_LsuPlugin_logic_FROM_PREFETCH_lane0));
   assign LsuPlugin_logic_onWb_storeBroadcast = (((((((execute_ctrl3_down_isReady && execute_ctrl3_down_LsuL1_SEL_lane0) && execute_ctrl3_down_LsuL1_STORE_lane0) && (! execute_ctrl3_down_LsuL1_ABORD_lane0)) && (! execute_ctrl3_down_LsuL1_SKIP_WRITE_lane0)) && (! execute_ctrl3_down_LsuL1_MISS_lane0)) && (! execute_ctrl3_down_LsuL1_MISS_UNIQUE_lane0)) && (! execute_ctrl3_down_LsuL1_HAZARD_lane0));
   always @(*) begin
@@ -39353,7 +39518,7 @@ module VexiiRiscv (
   assign float_write_0_address = float_RegFilePlugin_logic_writeMerges_0_bus_address;
   assign float_write_0_data = float_RegFilePlugin_logic_writeMerges_0_bus_data;
   assign float_write_0_uopId = float_RegFilePlugin_logic_writeMerges_0_bus_uopId;
-  assign execute_freeze_valid = (|{CsrAccessPlugin_logic_fsm_inject_freeze,FpuSqrtPlugin_logic_onExecute_freeze,FpuF2iPlugin_logic_onResult_halfRater_freezeIt,FpuUnpackerPlugin_logic_onCvt_freezeIt,FpuUnpack_RS3_normalizer_freezeIt,FpuUnpack_RS2_normalizer_freezeIt,FpuUnpack_RS1_normalizer_freezeIt,FpuPackerPlugin_logic_s1_subnormal_freezeIt,early0_DivPlugin_logic_processing_freeze,_zz_execute_freeze_valid,LsuPlugin_logic_onCtrl_amo_freezeIt,LsuPlugin_logic_onCtrl_io_freezeIt});
+  assign execute_freeze_valid = (|{CsrAccessPlugin_logic_fsm_inject_freeze,FpuSqrtPlugin_logic_onExecute_freeze,FpuF2iPlugin_logic_onResult_halfRater_freezeIt,FpuUnpackerPlugin_logic_onCvt_freezeIt,FpuUnpack_RS3_normalizer_freezeIt,FpuUnpack_RS2_normalizer_freezeIt,FpuUnpack_RS1_normalizer_freezeIt,FpuPackerPlugin_logic_s1_subnormal_freezeIt,early0_DivPlugin_logic_processing_freeze,_zz_execute_freeze_valid,LsuPlugin_logic_onCtrl_amo_freezeIt,LsuPlugin_logic_onCtrl_io_freezeIt,_zz_execute_freeze_valid_1});
   assign execute_ctrl10_down_ready = (! execute_freeze_valid);
   assign TrapPlugin_logic_initHold = (|{(! float_RegFilePlugin_logic_initalizer_done),(! CsrRamPlugin_logic_flush_done),1'b0,((! LsuL1Plugin_logic_initializer_done) || 1'b0),(! integer_RegFilePlugin_logic_initalizer_done),(FetchL1Plugin_logic_invalidate_firstEver || 1'b0),1'b0,1'b0});
   assign when_CtrlLaneApi_l50_5 = (execute_ctrl1_down_isReady || execute_lane0_ctrls_1_downIsCancel);
@@ -40613,12 +40778,12 @@ module VexiiRiscv (
         end
       end
       LsuPlugin_logic_flusher_CMD : begin
-        if(when_LsuPlugin_l411) begin
+        if(when_LsuPlugin_l413) begin
           LsuPlugin_logic_flusher_stateNext = LsuPlugin_logic_flusher_COMPLETION;
         end
       end
       LsuPlugin_logic_flusher_COMPLETION : begin
-        if(when_LsuPlugin_l419) begin
+        if(when_LsuPlugin_l421) begin
           LsuPlugin_logic_flusher_stateNext = LsuPlugin_logic_flusher_IDLE;
         end
       end
@@ -40633,8 +40798,8 @@ module VexiiRiscv (
     end
   end
 
-  assign when_LsuPlugin_l411 = (LsuPlugin_logic_flusher_cmdCounter[6] && (! LsuPlugin_logic_flusher_inflight));
-  assign when_LsuPlugin_l419 = (! (|LsuPlugin_logic_flusher_waiter));
+  assign when_LsuPlugin_l413 = (LsuPlugin_logic_flusher_cmdCounter[6] && (! LsuPlugin_logic_flusher_inflight));
+  assign when_LsuPlugin_l421 = (! (|LsuPlugin_logic_flusher_waiter));
   always @(*) begin
     TrapPlugin_logic_harts_0_trap_fsm_stateNext = TrapPlugin_logic_harts_0_trap_fsm_stateReg;
     case(TrapPlugin_logic_harts_0_trap_fsm_stateReg)
@@ -41178,11 +41343,14 @@ module VexiiRiscv (
       LsuPlugin_logic_onAddress0_access_sbWaiter <= 1'b0;
       execute_ctrl2_up_LsuL1_SEL_lane0 <= 1'b0;
       execute_ctrl3_up_LsuL1_SEL_lane0 <= 1'b0;
+      LsuPlugin_logic_onCtrl_post_pushed_valid <= 1'b0;
+      LsuPlugin_logic_onCtrl_post_pending <= 4'b0000;
+      LsuPlugin_logic_onCtrl_post_full <= 1'b0;
       LsuPlugin_logic_onCtrl_io_tooEarly <= 1'b0;
       LsuPlugin_logic_onCtrl_io_allowIt <= 1'b0;
       LsuPlugin_logic_onCtrl_io_doItReg <= 1'b0;
       LsuPlugin_logic_onCtrl_io_cmdSent <= 1'b0;
-      LsuPlugin_logic_bus_rsp_toStream_rValid <= 1'b0;
+      LsuPlugin_logic_bus_rsp_takeWhen_toStream_rValid <= 1'b0;
       LsuPlugin_logic_onCtrl_lrsc_reserved <= 1'b0;
       LsuPlugin_logic_onCtrl_fenceTrap_doItReg <= 1'b0;
       LsuPlugin_logic_onCtrl_cmbTrap_cmbTrigger <= 1'b0;
@@ -41645,88 +41813,91 @@ module VexiiRiscv (
           LsuPlugin_logic_storeBuffer_slots_3_valid <= 1'b1;
         end
       end
-      if(when_LsuPlugin_l379) begin
+      if(when_LsuPlugin_l381) begin
         LsuPlugin_logic_storeBuffer_holdHart_waitIt <= 1'b0;
       end
-      if(when_LsuPlugin_l307) begin
+      if(when_LsuPlugin_l309) begin
         LsuPlugin_logic_storeBuffer_waitL1_valid <= 1'b0;
       end
       LsuPlugin_logic_onAddress0_ls_storeId <= (LsuPlugin_logic_onAddress0_ls_storeId + _zz_LsuPlugin_logic_onAddress0_ls_storeId);
-      if(when_LsuPlugin_l307_1) begin
+      if(when_LsuPlugin_l309_1) begin
         LsuPlugin_logic_onAddress0_access_waiter_valid <= 1'b0;
       end
       if(LsuPlugin_logic_storeBuffer_empty) begin
         LsuPlugin_logic_onAddress0_access_sbWaiter <= 1'b0;
       end
+      LsuPlugin_logic_onCtrl_post_pushed_valid <= LsuPlugin_logic_onCtrl_post_push_valid;
+      LsuPlugin_logic_onCtrl_post_full <= (4'b0101 <= LsuPlugin_logic_onCtrl_post_queue_io_occupancy);
       LsuPlugin_logic_onCtrl_io_tooEarly <= 1'b1;
       if(execute_freeze_valid) begin
         LsuPlugin_logic_onCtrl_io_tooEarly <= 1'b0;
       end
       LsuPlugin_logic_onCtrl_io_allowIt <= 1'b0;
-      if(when_LsuPlugin_l701) begin
+      if(when_LsuPlugin_l737) begin
         LsuPlugin_logic_onCtrl_io_allowIt <= 1'b1;
       end
       LsuPlugin_logic_onCtrl_io_doItReg <= LsuPlugin_logic_onCtrl_io_doIt;
-      if(LsuPlugin_logic_bus_cmd_fire) begin
+      if(when_LsuPlugin_l741) begin
         LsuPlugin_logic_onCtrl_io_cmdSent <= 1'b1;
       end
-      if(when_LsuPlugin_l705) begin
+      if(when_LsuPlugin_l741_1) begin
         LsuPlugin_logic_onCtrl_io_cmdSent <= 1'b0;
       end
-      if(LsuPlugin_logic_bus_rsp_toStream_valid) begin
-        LsuPlugin_logic_bus_rsp_toStream_rValid <= 1'b1;
+      LsuPlugin_logic_onCtrl_post_pending <= (_zz_LsuPlugin_logic_onCtrl_post_pending - _zz_LsuPlugin_logic_onCtrl_post_pending_3);
+      if(LsuPlugin_logic_bus_rsp_takeWhen_toStream_valid) begin
+        LsuPlugin_logic_bus_rsp_takeWhen_toStream_rValid <= 1'b1;
       end
       if(LsuPlugin_logic_onCtrl_io_rsp_fire) begin
-        LsuPlugin_logic_bus_rsp_toStream_rValid <= 1'b0;
+        LsuPlugin_logic_bus_rsp_takeWhen_toStream_rValid <= 1'b0;
       end
-      if(when_LsuPlugin_l794) begin
+      if(when_LsuPlugin_l839) begin
         if(execute_ctrl3_down_LsuL1_STORE_lane0) begin
-          if(when_LsuPlugin_l796) begin
+          if(when_LsuPlugin_l841) begin
             LsuPlugin_logic_onCtrl_lrsc_reserved <= 1'b0;
           end
         end
       end
-      if(when_LsuPlugin_l813) begin
+      if(when_LsuPlugin_l858) begin
         LsuPlugin_logic_onCtrl_lrsc_reserved <= 1'b0;
       end
-      if(when_LsuPlugin_l817) begin
+      if(when_LsuPlugin_l862) begin
         LsuPlugin_logic_onCtrl_lrsc_reserved <= (! LsuPlugin_logic_onCtrl_lrsc_reserved);
       end
       if(LsuPlugin_logic_onCtrl_fenceTrap_doIt) begin
         LsuPlugin_logic_onCtrl_fenceTrap_doItReg <= 1'b1;
       end
-      if(when_LsuPlugin_l987) begin
+      if(when_LsuPlugin_l1032) begin
         LsuPlugin_logic_onCtrl_fenceTrap_doItReg <= 1'b0;
       end
-      if(when_LsuPlugin_l1029) begin
+      if(when_LsuPlugin_l1075) begin
         LsuPlugin_logic_onCtrl_cmbTrap_cmbTrigger <= ((execute_ctrl3_up_LANE_SEL_lane0 && execute_ctrl3_down_AguPlugin_SEL_lane0) && (execute_ctrl3_down_LsuL1_CLEAN_lane0 || execute_ctrl3_down_LsuL1_INVALID_lane0));
       end
       LsuPlugin_logic_onCtrl_cmbTrap_pendingWritebacks <= ((LsuPlugin_logic_onCtrl_cmbTrap_pendingWritebacks & (execute_freeze_valid ? 4'b1111 : LsuL1_WRITEBACK_BUSY)) | (LsuPlugin_logic_onCtrl_cmbTrap_cmbTrigger ? LsuL1_WRITEBACK_BUSY : 4'b0000));
-      if(when_LsuPlugin_l1040) begin
-        if(when_LsuPlugin_l1051) begin
+      if(when_LsuPlugin_l1086) begin
+        if(when_LsuPlugin_l1097) begin
           LsuPlugin_logic_storeBuffer_holdHart_waitIt <= 1'b1;
         end
       end
-      if(when_LsuPlugin_l1086) begin
+      if(when_LsuPlugin_l1135) begin
         if(LsuPlugin_logic_onCtrl_traps_l1Failed) begin
           LsuPlugin_logic_storeBuffer_ops_popPtr <= LsuPlugin_logic_storeBuffer_ops_freePtr;
-          if(when_LsuPlugin_l1089) begin
-            if(when_LsuPlugin_l311) begin
+          if(when_LsuPlugin_l1138) begin
+            if(when_LsuPlugin_l313) begin
               LsuPlugin_logic_storeBuffer_waitL1_valid <= 1'b1;
             end
           end
         end else begin
           LsuPlugin_logic_storeBuffer_ops_freePtr <= (LsuPlugin_logic_storeBuffer_ops_freePtr + 6'h01);
-          if(when_LsuPlugin_l1094) begin
+          if(when_LsuPlugin_l1143) begin
             LsuPlugin_logic_storeBuffer_slots_0_valid <= 1'b0;
           end
-          if(when_LsuPlugin_l1094_1) begin
+          if(when_LsuPlugin_l1143_1) begin
             LsuPlugin_logic_storeBuffer_slots_1_valid <= 1'b0;
           end
-          if(when_LsuPlugin_l1094_2) begin
+          if(when_LsuPlugin_l1143_2) begin
             LsuPlugin_logic_storeBuffer_slots_2_valid <= 1'b0;
           end
-          if(when_LsuPlugin_l1094_3) begin
+          if(when_LsuPlugin_l1143_3) begin
             LsuPlugin_logic_storeBuffer_slots_3_valid <= 1'b0;
           end
         end
@@ -41736,16 +41907,16 @@ module VexiiRiscv (
           LsuPlugin_logic_onAddress0_access_sbWaiter <= 1'b1;
         end
       end
-      if(when_LsuPlugin_l1118) begin
-        if(when_LsuPlugin_l311_1) begin
+      if(when_LsuPlugin_l1167) begin
+        if(when_LsuPlugin_l313_1) begin
           LsuPlugin_logic_onAddress0_access_waiter_valid <= 1'b1;
         end
       end
-      if(when_LsuPlugin_l307_2) begin
+      if(when_LsuPlugin_l309_2) begin
         LsuPlugin_logic_onCtrl_hartRegulation_valid <= 1'b0;
       end
-      if(when_LsuPlugin_l1125) begin
-        if(when_LsuPlugin_l311_2) begin
+      if(when_LsuPlugin_l1174) begin
+        if(when_LsuPlugin_l313_2) begin
           LsuPlugin_logic_onCtrl_hartRegulation_valid <= 1'b1;
         end
       end
@@ -42850,43 +43021,51 @@ module VexiiRiscv (
     if(LsuPlugin_logic_onAddress0_flush_port_fire) begin
       LsuPlugin_logic_flusher_cmdCounter <= (LsuPlugin_logic_flusher_cmdCounter + 7'h01);
     end
-    if(LsuPlugin_logic_bus_rsp_toStream_ready) begin
-      LsuPlugin_logic_bus_rsp_toStream_rData_error <= LsuPlugin_logic_bus_rsp_toStream_payload_error;
-      LsuPlugin_logic_bus_rsp_toStream_rData_data <= LsuPlugin_logic_bus_rsp_toStream_payload_data;
+    LsuPlugin_logic_onCtrl_post_pushed_payload_write <= LsuPlugin_logic_onCtrl_post_push_payload_write;
+    LsuPlugin_logic_onCtrl_post_pushed_payload_address <= LsuPlugin_logic_onCtrl_post_push_payload_address;
+    LsuPlugin_logic_onCtrl_post_pushed_payload_data <= LsuPlugin_logic_onCtrl_post_push_payload_data;
+    LsuPlugin_logic_onCtrl_post_pushed_payload_size <= LsuPlugin_logic_onCtrl_post_push_payload_size;
+    LsuPlugin_logic_onCtrl_post_pushed_payload_mask <= LsuPlugin_logic_onCtrl_post_push_payload_mask;
+    LsuPlugin_logic_onCtrl_post_pushed_payload_io <= LsuPlugin_logic_onCtrl_post_push_payload_io;
+    LsuPlugin_logic_onCtrl_post_pushed_payload_fromHart <= LsuPlugin_logic_onCtrl_post_push_payload_fromHart;
+    LsuPlugin_logic_onCtrl_post_pushed_payload_uopId <= LsuPlugin_logic_onCtrl_post_push_payload_uopId;
+    if(LsuPlugin_logic_bus_rsp_takeWhen_toStream_ready) begin
+      LsuPlugin_logic_bus_rsp_takeWhen_toStream_rData_error <= LsuPlugin_logic_bus_rsp_takeWhen_toStream_payload_error;
+      LsuPlugin_logic_bus_rsp_takeWhen_toStream_rData_data <= LsuPlugin_logic_bus_rsp_takeWhen_toStream_payload_data;
     end
     LsuPlugin_logic_onCtrl_amo_srcBuffer <= execute_ctrl3_down_LsuPlugin_logic_onCtrl_loadData_RESULT_lane0;
     LsuPlugin_logic_onCtrl_amo_aluBuffer <= LsuPlugin_logic_onCtrl_amo_alu_result;
     _zz_LsuPlugin_logic_onCtrl_amo_delay_0 <= (! execute_freeze_valid);
     _zz_LsuPlugin_logic_onCtrl_amo_delay_1 <= _zz_LsuPlugin_logic_onCtrl_amo_delay_0;
-    if(when_LsuPlugin_l806) begin
+    if(when_LsuPlugin_l851) begin
       LsuPlugin_logic_onCtrl_lrsc_age <= (LsuPlugin_logic_onCtrl_lrsc_age + 6'h01);
     end
-    if(when_LsuPlugin_l813) begin
+    if(when_LsuPlugin_l858) begin
       LsuPlugin_logic_onCtrl_lrsc_age <= 6'h0;
     end
-    if(when_LsuPlugin_l817) begin
+    if(when_LsuPlugin_l862) begin
       LsuPlugin_logic_onCtrl_lrsc_address <= execute_ctrl3_down_LsuL1_PHYSICAL_ADDRESS_lane0;
       LsuPlugin_logic_onCtrl_lrsc_age <= 6'h0;
     end
-    if(when_LsuPlugin_l1081) begin
+    if(when_LsuPlugin_l1130) begin
       LsuPlugin_logic_flusher_cmdCounter <= {1'd0, _zz_LsuPlugin_logic_flusher_cmdCounter};
     end
-    if(when_LsuPlugin_l1086) begin
+    if(when_LsuPlugin_l1135) begin
       if(LsuPlugin_logic_onCtrl_traps_l1Failed) begin
-        if(when_LsuPlugin_l1089) begin
-          if(when_LsuPlugin_l311) begin
+        if(when_LsuPlugin_l1138) begin
+          if(when_LsuPlugin_l313) begin
             LsuPlugin_logic_storeBuffer_waitL1_refill <= execute_ctrl3_down_LsuL1_WAIT_REFILL_lane0;
           end
         end
       end
     end
-    if(when_LsuPlugin_l1118) begin
-      if(when_LsuPlugin_l311_1) begin
+    if(when_LsuPlugin_l1167) begin
+      if(when_LsuPlugin_l313_1) begin
         LsuPlugin_logic_onAddress0_access_waiter_refill <= execute_ctrl3_down_LsuL1_WAIT_REFILL_lane0;
       end
     end
-    if(when_LsuPlugin_l1125) begin
-      if(when_LsuPlugin_l311_2) begin
+    if(when_LsuPlugin_l1174) begin
+      if(when_LsuPlugin_l313_2) begin
         LsuPlugin_logic_onCtrl_hartRegulation_refill <= execute_ctrl3_down_LsuL1_WAIT_REFILL_lane0;
       end
     end
@@ -44062,7 +44241,7 @@ module VexiiRiscv (
       LsuPlugin_logic_flusher_SB_DRAIN : begin
       end
       LsuPlugin_logic_flusher_CMD : begin
-        if(when_LsuPlugin_l411) begin
+        if(when_LsuPlugin_l413) begin
           LsuPlugin_logic_flusher_waiter <= LsuL1_WRITEBACK_BUSY;
         end
       end
@@ -44899,6 +45078,231 @@ module StreamArbiter_2 (
   assign io_chosenOH = {maskProposal_1,maskProposal_0};
   assign _zz_io_chosen = io_chosenOH[1];
   assign io_chosen = _zz_io_chosen;
+
+endmodule
+
+module StreamFifo_1 (
+  input  wire          io_push_valid,
+  output wire          io_push_ready,
+  input  wire          io_push_payload_write,
+  input  wire [31:0]   io_push_payload_address,
+  input  wire [63:0]   io_push_payload_data,
+  input  wire [1:0]    io_push_payload_size,
+  input  wire [7:0]    io_push_payload_mask,
+  input  wire          io_push_payload_io,
+  input  wire          io_push_payload_fromHart,
+  input  wire [15:0]   io_push_payload_uopId,
+  output wire          io_pop_valid,
+  input  wire          io_pop_ready,
+  output wire          io_pop_payload_write,
+  output wire [31:0]   io_pop_payload_address,
+  output wire [63:0]   io_pop_payload_data,
+  output wire [1:0]    io_pop_payload_size,
+  output wire [7:0]    io_pop_payload_mask,
+  output wire          io_pop_payload_io,
+  output wire          io_pop_payload_fromHart,
+  output wire [15:0]   io_pop_payload_uopId,
+  input  wire          io_flush,
+  output wire [3:0]    io_occupancy,
+  output wire [3:0]    io_availability,
+  input  wire          clk,
+  input  wire          reset
+);
+
+  reg        [124:0]  logic_ram_spinal_port1;
+  wire       [124:0]  _zz_logic_ram_port;
+  reg                 _zz_1;
+  wire                logic_ptr_doPush;
+  wire                logic_ptr_doPop;
+  wire                logic_ptr_full;
+  wire                logic_ptr_empty;
+  reg        [3:0]    logic_ptr_push;
+  reg        [3:0]    logic_ptr_pop;
+  wire       [3:0]    logic_ptr_occupancy;
+  wire       [3:0]    logic_ptr_popOnIo;
+  wire                when_Stream_l1557;
+  reg                 logic_ptr_wentUp;
+  wire                io_push_fire;
+  wire                logic_push_onRam_write_valid;
+  wire       [2:0]    logic_push_onRam_write_payload_address;
+  wire                logic_push_onRam_write_payload_data_write;
+  wire       [31:0]   logic_push_onRam_write_payload_data_address;
+  wire       [63:0]   logic_push_onRam_write_payload_data_data;
+  wire       [1:0]    logic_push_onRam_write_payload_data_size;
+  wire       [7:0]    logic_push_onRam_write_payload_data_mask;
+  wire                logic_push_onRam_write_payload_data_io;
+  wire                logic_push_onRam_write_payload_data_fromHart;
+  wire       [15:0]   logic_push_onRam_write_payload_data_uopId;
+  wire                logic_pop_addressGen_valid;
+  reg                 logic_pop_addressGen_ready;
+  wire       [2:0]    logic_pop_addressGen_payload;
+  wire                logic_pop_addressGen_fire;
+  wire                logic_pop_sync_readArbitration_valid;
+  wire                logic_pop_sync_readArbitration_ready;
+  wire       [2:0]    logic_pop_sync_readArbitration_payload;
+  reg                 logic_pop_addressGen_rValid;
+  reg        [2:0]    logic_pop_addressGen_rData;
+  wire                when_Stream_l477;
+  wire                logic_pop_sync_readPort_cmd_valid;
+  wire       [2:0]    logic_pop_sync_readPort_cmd_payload;
+  wire                logic_pop_sync_readPort_rsp_write;
+  wire       [31:0]   logic_pop_sync_readPort_rsp_address;
+  wire       [63:0]   logic_pop_sync_readPort_rsp_data;
+  wire       [1:0]    logic_pop_sync_readPort_rsp_size;
+  wire       [7:0]    logic_pop_sync_readPort_rsp_mask;
+  wire                logic_pop_sync_readPort_rsp_io;
+  wire                logic_pop_sync_readPort_rsp_fromHart;
+  wire       [15:0]   logic_pop_sync_readPort_rsp_uopId;
+  wire       [124:0]  _zz_logic_pop_sync_readPort_rsp_write;
+  wire                logic_pop_addressGen_toFlowFire_valid;
+  wire       [2:0]    logic_pop_addressGen_toFlowFire_payload;
+  wire                logic_pop_sync_readArbitration_translated_valid;
+  wire                logic_pop_sync_readArbitration_translated_ready;
+  wire                logic_pop_sync_readArbitration_translated_payload_write;
+  wire       [31:0]   logic_pop_sync_readArbitration_translated_payload_address;
+  wire       [63:0]   logic_pop_sync_readArbitration_translated_payload_data;
+  wire       [1:0]    logic_pop_sync_readArbitration_translated_payload_size;
+  wire       [7:0]    logic_pop_sync_readArbitration_translated_payload_mask;
+  wire                logic_pop_sync_readArbitration_translated_payload_io;
+  wire                logic_pop_sync_readArbitration_translated_payload_fromHart;
+  wire       [15:0]   logic_pop_sync_readArbitration_translated_payload_uopId;
+  wire                logic_pop_sync_readArbitration_fire;
+  reg        [3:0]    logic_pop_sync_popReg;
+  reg [124:0] logic_ram [0:7];
+
+  assign _zz_logic_ram_port = {logic_push_onRam_write_payload_data_uopId,logic_push_onRam_write_payload_data_fromHart,logic_push_onRam_write_payload_data_io,logic_push_onRam_write_payload_data_mask,logic_push_onRam_write_payload_data_size,logic_push_onRam_write_payload_data_data,logic_push_onRam_write_payload_data_address,logic_push_onRam_write_payload_data_write};
+  always @(posedge clk) begin
+    if(_zz_1) begin
+      logic_ram[logic_push_onRam_write_payload_address] <= _zz_logic_ram_port;
+    end
+  end
+
+  always @(posedge clk) begin
+    if(logic_pop_sync_readPort_cmd_valid) begin
+      logic_ram_spinal_port1 <= logic_ram[logic_pop_sync_readPort_cmd_payload];
+    end
+  end
+
+  always @(*) begin
+    _zz_1 = 1'b0;
+    if(logic_push_onRam_write_valid) begin
+      _zz_1 = 1'b1;
+    end
+  end
+
+  assign when_Stream_l1557 = (logic_ptr_doPush != logic_ptr_doPop);
+  assign logic_ptr_full = (((logic_ptr_push ^ logic_ptr_popOnIo) ^ 4'b1000) == 4'b0000);
+  assign logic_ptr_empty = (logic_ptr_push == logic_ptr_pop);
+  assign logic_ptr_occupancy = (logic_ptr_push - logic_ptr_popOnIo);
+  assign io_push_ready = (! logic_ptr_full);
+  assign io_push_fire = (io_push_valid && io_push_ready);
+  assign logic_ptr_doPush = io_push_fire;
+  assign logic_push_onRam_write_valid = io_push_fire;
+  assign logic_push_onRam_write_payload_address = logic_ptr_push[2:0];
+  assign logic_push_onRam_write_payload_data_write = io_push_payload_write;
+  assign logic_push_onRam_write_payload_data_address = io_push_payload_address;
+  assign logic_push_onRam_write_payload_data_data = io_push_payload_data;
+  assign logic_push_onRam_write_payload_data_size = io_push_payload_size;
+  assign logic_push_onRam_write_payload_data_mask = io_push_payload_mask;
+  assign logic_push_onRam_write_payload_data_io = io_push_payload_io;
+  assign logic_push_onRam_write_payload_data_fromHart = io_push_payload_fromHart;
+  assign logic_push_onRam_write_payload_data_uopId = io_push_payload_uopId;
+  assign logic_pop_addressGen_valid = (! logic_ptr_empty);
+  assign logic_pop_addressGen_payload = logic_ptr_pop[2:0];
+  assign logic_pop_addressGen_fire = (logic_pop_addressGen_valid && logic_pop_addressGen_ready);
+  assign logic_ptr_doPop = logic_pop_addressGen_fire;
+  always @(*) begin
+    logic_pop_addressGen_ready = logic_pop_sync_readArbitration_ready;
+    if(when_Stream_l477) begin
+      logic_pop_addressGen_ready = 1'b1;
+    end
+  end
+
+  assign when_Stream_l477 = (! logic_pop_sync_readArbitration_valid);
+  assign logic_pop_sync_readArbitration_valid = logic_pop_addressGen_rValid;
+  assign logic_pop_sync_readArbitration_payload = logic_pop_addressGen_rData;
+  assign _zz_logic_pop_sync_readPort_rsp_write = logic_ram_spinal_port1;
+  assign logic_pop_sync_readPort_rsp_write = _zz_logic_pop_sync_readPort_rsp_write[0];
+  assign logic_pop_sync_readPort_rsp_address = _zz_logic_pop_sync_readPort_rsp_write[32 : 1];
+  assign logic_pop_sync_readPort_rsp_data = _zz_logic_pop_sync_readPort_rsp_write[96 : 33];
+  assign logic_pop_sync_readPort_rsp_size = _zz_logic_pop_sync_readPort_rsp_write[98 : 97];
+  assign logic_pop_sync_readPort_rsp_mask = _zz_logic_pop_sync_readPort_rsp_write[106 : 99];
+  assign logic_pop_sync_readPort_rsp_io = _zz_logic_pop_sync_readPort_rsp_write[107];
+  assign logic_pop_sync_readPort_rsp_fromHart = _zz_logic_pop_sync_readPort_rsp_write[108];
+  assign logic_pop_sync_readPort_rsp_uopId = _zz_logic_pop_sync_readPort_rsp_write[124 : 109];
+  assign logic_pop_addressGen_toFlowFire_valid = logic_pop_addressGen_fire;
+  assign logic_pop_addressGen_toFlowFire_payload = logic_pop_addressGen_payload;
+  assign logic_pop_sync_readPort_cmd_valid = logic_pop_addressGen_toFlowFire_valid;
+  assign logic_pop_sync_readPort_cmd_payload = logic_pop_addressGen_toFlowFire_payload;
+  assign logic_pop_sync_readArbitration_translated_valid = logic_pop_sync_readArbitration_valid;
+  assign logic_pop_sync_readArbitration_ready = logic_pop_sync_readArbitration_translated_ready;
+  assign logic_pop_sync_readArbitration_translated_payload_write = logic_pop_sync_readPort_rsp_write;
+  assign logic_pop_sync_readArbitration_translated_payload_address = logic_pop_sync_readPort_rsp_address;
+  assign logic_pop_sync_readArbitration_translated_payload_data = logic_pop_sync_readPort_rsp_data;
+  assign logic_pop_sync_readArbitration_translated_payload_size = logic_pop_sync_readPort_rsp_size;
+  assign logic_pop_sync_readArbitration_translated_payload_mask = logic_pop_sync_readPort_rsp_mask;
+  assign logic_pop_sync_readArbitration_translated_payload_io = logic_pop_sync_readPort_rsp_io;
+  assign logic_pop_sync_readArbitration_translated_payload_fromHart = logic_pop_sync_readPort_rsp_fromHart;
+  assign logic_pop_sync_readArbitration_translated_payload_uopId = logic_pop_sync_readPort_rsp_uopId;
+  assign io_pop_valid = logic_pop_sync_readArbitration_translated_valid;
+  assign logic_pop_sync_readArbitration_translated_ready = io_pop_ready;
+  assign io_pop_payload_write = logic_pop_sync_readArbitration_translated_payload_write;
+  assign io_pop_payload_address = logic_pop_sync_readArbitration_translated_payload_address;
+  assign io_pop_payload_data = logic_pop_sync_readArbitration_translated_payload_data;
+  assign io_pop_payload_size = logic_pop_sync_readArbitration_translated_payload_size;
+  assign io_pop_payload_mask = logic_pop_sync_readArbitration_translated_payload_mask;
+  assign io_pop_payload_io = logic_pop_sync_readArbitration_translated_payload_io;
+  assign io_pop_payload_fromHart = logic_pop_sync_readArbitration_translated_payload_fromHart;
+  assign io_pop_payload_uopId = logic_pop_sync_readArbitration_translated_payload_uopId;
+  assign logic_pop_sync_readArbitration_fire = (logic_pop_sync_readArbitration_valid && logic_pop_sync_readArbitration_ready);
+  assign logic_ptr_popOnIo = logic_pop_sync_popReg;
+  assign io_occupancy = logic_ptr_occupancy;
+  assign io_availability = (4'b1000 - logic_ptr_occupancy);
+  always @(posedge clk or posedge reset) begin
+    if(reset) begin
+      logic_ptr_push <= 4'b0000;
+      logic_ptr_pop <= 4'b0000;
+      logic_ptr_wentUp <= 1'b0;
+      logic_pop_addressGen_rValid <= 1'b0;
+      logic_pop_sync_popReg <= 4'b0000;
+    end else begin
+      if(when_Stream_l1557) begin
+        logic_ptr_wentUp <= logic_ptr_doPush;
+      end
+      if(io_flush) begin
+        logic_ptr_wentUp <= 1'b0;
+      end
+      if(logic_ptr_doPush) begin
+        logic_ptr_push <= (logic_ptr_push + 4'b0001);
+      end
+      if(logic_ptr_doPop) begin
+        logic_ptr_pop <= (logic_ptr_pop + 4'b0001);
+      end
+      if(io_flush) begin
+        logic_ptr_push <= 4'b0000;
+        logic_ptr_pop <= 4'b0000;
+      end
+      if(logic_pop_addressGen_ready) begin
+        logic_pop_addressGen_rValid <= logic_pop_addressGen_valid;
+      end
+      if(io_flush) begin
+        logic_pop_addressGen_rValid <= 1'b0;
+      end
+      if(logic_pop_sync_readArbitration_fire) begin
+        logic_pop_sync_popReg <= logic_ptr_pop;
+      end
+      if(io_flush) begin
+        logic_pop_sync_popReg <= 4'b0000;
+      end
+    end
+  end
+
+  always @(posedge clk) begin
+    if(logic_pop_addressGen_ready) begin
+      logic_pop_addressGen_rData <= logic_pop_addressGen_payload;
+    end
+  end
+
 
 endmodule
 

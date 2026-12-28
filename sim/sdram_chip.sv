@@ -21,11 +21,13 @@
 // tRAS after the ACTIVATE.
 //
 // Sixteen bits by 4 banks by 8192 rows by 1024 columns (A0-A9), the
-// datasheet's 32M x 16.  The board's delays are the testbench's.
+// datasheet's 32M x 16; COLS 9 makes it the 32 MB board's 16M x 16
+// (AS4C16M16SA: 512 columns, A9 ignored), at the same, slower, times.  The
+// board's delays are the testbench's.
 module sdram_chip #(
 	parameter real T_RC = 63.0, T_RFC = 63.0, T_RCD = 21.0, T_RP = 21.0,
 	parameter real T_RRD = 14.0, T_MRD = 14.0, T_RAS = 42.0, T_WR = 14.0,
-	parameter integer CL = 3,
+	parameter integer CL = 3, COLS = 10,
 	parameter real T_CK = 7.0, T_AC = 5.4, T_OH = 2.5, T_HZ = 5.4,
 	parameter real T_IS = 1.5, T_IH = 0.8, T_REFI = 7800.0, T_POWERUP = 200000.0
 )(
@@ -155,7 +157,7 @@ module sdram_chip #(
 				if (!active[ba]) err($sformatf("%s bank %0d: not active", c[0] ? "READ" : "WRITE", ba));
 				if (now - t_act[ba] < T_RCD - 0.001)
 					err($sformatf("%s bank %0d: %.2f ns after ACTIVATE (tRCD %.0f)", c[0] ? "READ" : "WRITE", ba, now - t_act[ba], T_RCD));
-				w = word(ba, row[ba], a[9:0]);
+				w = word(ba, row[ba], COLS == 10 ? a[9:0] : {1'b0, a[8:0]});
 				if (c[0]) begin
 					for (int i = 0; i < 8; i++) if (!rd_v[i]) begin
 						rd_v[i] = 1; rd_edge[i] = edge_count; rd_addr[i] = w; rd_mask[i] = dqml & dqmh;

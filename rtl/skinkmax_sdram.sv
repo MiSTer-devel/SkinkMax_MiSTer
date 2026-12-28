@@ -1,26 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Skink Max: the SDRAM board, video memory ("Video memory: the SDRAM" in
-// https://bleach86.github.io/skinkmax-os/hardware/memory.html).
-// Three users: the framebuffer's scanout, reading runs of words, the
-// CPU's uncached accesses at 0x6000_0000, a 64-bit word at a time, and the
-// GUS (skinkmax_gus): its sample memory, read 8 words (16 bytes, a line of
+// Skink Max: the SDRAM board, video memory (the memory map in
+// https://bleach86.github.io/skinkmax-os/reference/machine/).
+// Three users: the framebuffer's scanout, reading runs of words; the CPU's
+// uncached accesses at 0x6000_0000 (skinkmax_io), a read of one 64-bit word
+// or a write of the words its write-combining buffer gathered, one to all 8
+// of a 64-byte line, each byte under its own mask; and the GUS (skinkmax_gus): its sample memory, read 8 words (16 bytes, a line of
 // its cache) at a time and written a word at a time.
 //
-// THE CHIPS. MiSTer's 128 MB board: two of Alliance's AS4C32M16SB (-7), each
-// 32M x 16: 4 banks of 8192 rows of 1024 columns. The board has one chip
-// select, inverted on its way to the second chip, so nCS is the top address
-// bit: low talks to the first chip, high to the second. The board also ties
+// THE CHIPS. MiSTer's boards, any of the three sizes:
+//   128 MB  two of Alliance's AS4C32M16SB (-7), each 32M x 16: 4 banks of
+//           8192 rows of 1024 columns. The board has one chip select,
+//           inverted on its way to the second chip, so nCS is an address
+//           bit: low talks to the first chip, high to the second
+//    64 MB  one of the same chip
+//    32 MB  one AS4C16M16SA, 16M x 16: the same, but 512 columns
+// The board also ties
 // each chip's DQM pins to A12 and A11 (DQMH, DQML), so those two address bits
 // are the byte mask on a READ or WRITE, and must be low two edges before a
 // read's word comes out. The FPGA's DQML/DQMH pins carry the same.
 //
-// A 16-bit word's address, 26 bits: {chip, row (13), bank (2), column (10)}.
-// Consecutive 2K pages go round the banks.
+// A 16-bit word's address, 26 bits: {chip, column bit 9, row (13), bank (2),
+// column bits 8-0}. Consecutive 1K pages go round the banks. The two bits a
+// smaller board hasn't are at the top, so the first 32 MB is the same
+// memory on every board, and the first 64 MB on the two larger: nothing
+// needs to know the board's size.
+//
+// The GUS's megabyte is the last of the 128 to the CPU (0x67F0_0000), which
+// a smaller board hasn't, so it changes places with the last of the first
+// 32 (`place` below). All that's used is then in the first 32 MB: the
+// picture, from the bottom up, in 31 of them, and the GUS's memory.
 //
 // TIMING. The datasheet's (Rev 1.2, March 2020) Table 16, -7 grade, the
 // numbers Skink 2's controller uses (Skink2_MiSTer, rtl/ext_ram_sdram.sv):
 // tRCD 21 ns, tRP 21, tRAS 42, tRC 63, tWR 14, tRFC 63, tMRD 14, 8192
-// refreshes in 64 ms. CAS latency 3, burst length 1, single-location writes.
+// refreshes in 64 ms. CAS latency 3, burst length 1, single-location writes:
+// a run is a READ or WRITE command every edge, each its own column.
 // Each is rounded up to whole edges of this clock (TCK_PS).
 //
 // The chip's clock is this clock inverted (SkinkMax.sv), so the chip takes
@@ -41,10 +55,11 @@
 // of either chip is ready for it. In order of priority, when one ends:
 //   1. a refresh, when one's owed: both chips, one edge apart
 //   2. the GUS's line or word: its chip may be waiting for it
-//   3. the scanout's run (up to 64 words, within a row), or the CPU's access,
-//      taking turns when both wait
-// A run of 64 words takes 70 edges, a CPU access 10 (read) or 11 (write),
-// a GUS line 14.
+//   3. the scanout's run (up to 64 words, within a row), or the CPU's access
+//      (within a 64-byte line, which never crosses a row), taking turns when
+//      both wait
+// A run of 64 words takes 70 edges, a CPU read 10, a CPU write 11 for one
+// 64-bit word and 39 for all 8, a GUS line 14.
 //
 // There's no reset: the chips are set up once, after the 200 us the
 // datasheet asks for from power-up.
@@ -57,7 +72,7 @@ module skinkmax_sdram
 (
 	input             clk,
 
-	// The scanout: a run of words within one row
+	// The scanout: a run of words within one row (512 words)
 	input             fb_valid,
 	input      [25:0] fb_addr,      // the first 16-bit word
 	input       [6:0] fb_len,       // 1 to 64 words
@@ -68,9 +83,10 @@ module skinkmax_sdram
 	// The CPU: the head of its FIFO, popped as it starts
 	input             cpu_valid,
 	input             cpu_write,
-	input      [23:0] cpu_addr,     // a 64-bit word
-	input      [63:0] cpu_wdata,
-	input       [7:0] cpu_mask,
+	input      [23:0] cpu_addr,     // the first 64-bit word
+	input       [2:0] cpu_words,    // a write's 64-bit words, less one
+	input     [511:0] cpu_wdata,    // a write's words, the first in [63:0]
+	input      [63:0] cpu_mask,     // their bytes to write, the first's in [7:0]
 	output reg        cpu_pop = 0,
 	output reg        rsp_push = 0, // a read's word
 	output reg [63:0] rsp_data = 0,
@@ -141,10 +157,22 @@ endfunction
 localparam integer END_READ_MIN  = max2(T_RC, T_RAS + T_RP);
 localparam integer END_READ_ADD  = T_RCD + max2(T_RP, 1);   // plus the run's words
 localparam integer END_CPU_READ  = max2(END_READ_MIN, END_READ_ADD + 4);
-localparam integer END_CPU_WRITE = max2(T_RC, max2(T_RCD + 3 + T_WR, T_RAS) + T_RP);
 localparam integer END_GUS_READ  = max2(END_READ_MIN, END_READ_ADD + 8);
 localparam integer END_GUS_WRITE = max2(T_RC, max2(T_RCD + T_WR, T_RAS) + T_RP);
 localparam integer END_REF       = 1 + T_RFC;
+// A write of w 64-bit words, 4w 16-bit WRITEs
+function automatic [6:0] end_cpu_write(input [2:0] less1);
+	case (less1)
+		default: end_cpu_write = 7'(max2(T_RC, max2(T_RCD + 31 + T_WR, T_RAS) + T_RP));
+		3'd0: end_cpu_write = 7'(max2(T_RC, max2(T_RCD + 3 + T_WR, T_RAS) + T_RP));
+		3'd1: end_cpu_write = 7'(max2(T_RC, max2(T_RCD + 7 + T_WR, T_RAS) + T_RP));
+		3'd2: end_cpu_write = 7'(max2(T_RC, max2(T_RCD + 11 + T_WR, T_RAS) + T_RP));
+		3'd3: end_cpu_write = 7'(max2(T_RC, max2(T_RCD + 15 + T_WR, T_RAS) + T_RP));
+		3'd4: end_cpu_write = 7'(max2(T_RC, max2(T_RCD + 19 + T_WR, T_RAS) + T_RP));
+		3'd5: end_cpu_write = 7'(max2(T_RC, max2(T_RCD + 23 + T_WR, T_RAS) + T_RP));
+		3'd6: end_cpu_write = 7'(max2(T_RC, max2(T_RCD + 27 + T_WR, T_RAS) + T_RP));
+	endcase
+endfunction
 
 // ---- Setting the chips up ----
 localparam integer I_PRE  = POWERUP;
@@ -169,8 +197,8 @@ reg  [1:0] rw_wait = 0;    // edges till the first READ or WRITE
 reg  [6:0] rw_left = 0;    // READs or WRITEs still to go
 reg        wr = 0;
 reg  [9:0] col = 0;        // the next READ's or WRITE's column
-reg [63:0] wdata = 0;      // shifted out a word at a time
-reg  [7:0] wmask = 0;
+reg [511:0] wdata = 0;     // shifted out a word at a time
+reg  [63:0] wmask = 0;     // and its bytes' mask, two bits a word
 reg        cpu_last = 0;   // the CPU had the last turn
 
 // The scheduling decision, at an edge with nothing under way
@@ -180,9 +208,14 @@ wire do_gus = idle && !do_ref && gus_valid;
 wire do_fb  = idle && !do_ref && !do_gus && fb_valid && (cpu_last || !cpu_valid);
 wire do_cpu = idle && !do_ref && !do_gus && !do_fb && cpu_valid;
 
-wire [25:0] new_addr = do_gus ? gus_addr : do_fb ? fb_addr : {cpu_addr, 2'b00};
+// Megabytes 31 and 127 change places (above): 7'h1F and 7'h7F differ in the
+// top two bits alone
+function automatic [25:0] place(input [25:0] a);
+	place = {a[25:24] ^ {2{&a[23:19] && a[25] == a[24]}}, a[23:0]};
+endfunction
+wire [25:0] new_addr = do_gus ? place(gus_addr) : do_fb ? place(fb_addr) : place({cpu_addr, 2'b00});
 initial if (T_RCD < 2 || T_RCD > 4) $error("skinkmax_sdram: tRCD of %0d edges", T_RCD);
-wire  [6:0] new_len    = do_gus ? (gus_write ? 7'd1 : 7'd8) : do_fb ? fb_len : 7'd4;
+wire  [6:0] new_len    = do_gus ? (gus_write ? 7'd1 : 7'd8) : do_fb ? fb_len : cpu_write ? {2'b00, cpu_words, 2'b11} + 7'd1 : 7'd4;
 wire  [6:0] fb_end_raw = 7'(END_READ_ADD) + fb_len;
 wire  [6:0] fb_end     = fb_end_raw > 7'(END_READ_MIN) ? fb_end_raw : 7'(END_READ_MIN);
 
@@ -253,21 +286,21 @@ always @(posedge clk) begin
 	if (do_gus || do_fb || do_cpu) begin
 		op       <= do_gus ? OP_GUS : do_fb ? OP_FB : OP_CPU;
 		remain   <= (do_gus ? (gus_write ? 7'(END_GUS_WRITE) : 7'(END_GUS_READ))
-		           : do_fb ? fb_end : cpu_write ? 7'(END_CPU_WRITE) : 7'(END_CPU_READ)) - 7'd2;
+		           : do_fb ? fb_end : cpu_write ? end_cpu_write(cpu_words) : 7'(END_CPU_READ)) - 7'd2;
 		rw_wait  <= 2'(T_RCD - 1);
 		rw_left  <= new_len;
 		wr       <= do_gus ? gus_write : do_cpu && cpu_write;
-		col      <= new_addr[9:0];
-		wdata    <= do_gus ? {48'd0, gus_wdata} : cpu_wdata;
-		wmask    <= do_gus ? {6'd0, gus_mask} : cpu_mask;
+		col      <= {new_addr[24], new_addr[8:0]};
+		wdata    <= do_gus ? {496'd0, gus_wdata} : cpu_wdata;
+		wmask    <= do_gus ? {62'd0, gus_mask} : cpu_mask;
 		if (!do_gus) cpu_last <= do_cpu;
 		fb_take  <= do_fb;
 		cpu_pop  <= do_cpu;
 		gus_take <= do_gus;
 		{nx_ras_n, nx_cas_n, nx_we_n} <= C_ACT;
 		nx_cs_n  <= new_addr[25];
-		nx_ba    <= new_addr[11:10];
-		nx_a     <= new_addr[24:12];
+		nx_ba    <= new_addr[10:9];
+		nx_a     <= new_addr[23:11];
 	end
 
 	// ---- The access under way ----
@@ -284,7 +317,7 @@ always @(posedge clk) begin
 			{nx_ras_n, nx_cas_n, nx_we_n} <= wr ? C_WRITE : C_READ;
 			nx_a[9:0] <= col;
 			nx_a[10]  <= last;                                  // auto precharge
-			col       <= col + 1'd1;
+			col[8:0]  <= col[8:0] + 1'd1;
 			rw_left   <= rw_left - 1'd1;
 			if (wr) begin
 				nx_a[12:11] <= ~wmask[1:0];

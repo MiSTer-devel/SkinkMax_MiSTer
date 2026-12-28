@@ -4,10 +4,11 @@
 #
 #   VEXII=/path/to/VexiiRiscv [SBT=/path/to/sbt] rtl/vexii/generate.sh
 #
-# Generated from VexiiRiscv commit 0896e24a with relaxed-bitmanip.patch (below).
+# Generated from VexiiRiscv commit 0896e24a with relaxed-bitmanip.patch and
+# posted-io.patch on top of it (both below).
 # Needs sbt and a JDK (jni.h).
-# The options are the ones measured in
-# https://bleach86.github.io/skinkmax-os/hardware/cpu.html, plus:
+# The options are in the generator command below. Besides RV64GC with
+# supervisor mode, branch prediction and the MMU, they give:
 # 32K 8-way caches (a way can be at most a 4K page: the caches are indexed
 # with the address before translation), 64-bit memory buses to match the
 # DDR3 port, the cycle and instret counters, and Skink Max's address map as
@@ -39,13 +40,26 @@
 # ID widths follow these), a store buffer, and the prefetchers, next-line for
 # instructions and RPT (stride) for data. CSR 0x7FF turns the prefetchers
 # off from machine mode: bit 0 the instructions', bit 1 the data's.
+#
+# Writes to the SDRAM are posted (--lsu-io-post, our own option,
+# posted-io.patch): VexiiRiscv freezes on an uncached access until it's
+# answered, some 4 cycles for a store that needs nothing back. These go into
+# a queue of 8 as they commit, and to the bus from there, in order. Every
+# other uncached access, a fence and an atomic wait until the queue is empty
+# and answered, so what was drawn is still there before a page is flipped.
+# Copying a picture to the screen goes at about twice the speed, with the
+# writes combined into lines (skinkmax_io.sv): either alone does little.
 set -e
 : "${VEXII:?set VEXII to a VexiiRiscv checkout}"
 OUT=$(cd "$(dirname "$0")" && pwd)
 cd "$VEXII"
-# Our generator option, once
-if ! git apply --reverse --check "$OUT/relaxed-bitmanip.patch" 2>/dev/null; then
-    git apply "$OUT/relaxed-bitmanip.patch"
+# Our generator options, once: the second patch is made on top of the first,
+# so with it in, the first alone no longer comes out
+if ! git apply --reverse --check "$OUT/posted-io.patch" 2>/dev/null; then
+    if ! git apply --reverse --check "$OUT/relaxed-bitmanip.patch" 2>/dev/null; then
+        git apply "$OUT/relaxed-bitmanip.patch"
+    fi
+    git apply "$OUT/posted-io.patch"
 fi
 "${SBT:-sbt}" "runMain vexiiriscv.Generate \
   --xlen=64 --with-rvm --with-rva --with-rvf --with-rvd --with-rvc \
@@ -56,6 +70,7 @@ fi
   --with-lsu-l1 --lsu-l1-sets=64 --lsu-l1-ways=8 --lsu-l1-mem-data-width-min=64 \
   --lsu-l1-refill-count=4 --lsu-l1-writeback-count=4 \
   --lsu-l1-store-buffer-slots=4 --lsu-l1-store-buffer-ops=32 --lsu-hardware-prefetch=rpt \
+  --lsu-io-post=base=60000000,size=8000000 \
   --with-btb --with-ras --with-gshare --regfile-async --allow-bypass-from=0 \
   --region base=80000000,size=1c800000,main=1,exe=1 \
   --region base=2000000,size=10000,main=0,exe=0 \
